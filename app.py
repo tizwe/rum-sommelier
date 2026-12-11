@@ -122,29 +122,34 @@ CANE_LEFT = _svg_uri(
 )
 
 STILL_RIGHT = _svg_uri(
-    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 270' fill='none'>"
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 370' fill='none'>"
     "<g transform='translate(220 0) scale(-1 1)' stroke='#D4AF37' fill='#D4AF37' "
     "stroke-linecap='round' stroke-linejoin='round'>"
-    "<path d='M 32 238 C 12 222 10 178 24 152 C 34 134 48 122 52 104 L 52 72 "
-    "C 52 44 74 30 98 34 C 122 38 144 58 158 92' stroke-opacity='0.22' stroke-width='2' fill='none'/>"
-    "<path d='M 118 238 C 138 222 140 178 126 152 C 116 134 102 122 98 104 L 98 76 "
-    "C 98 62 88 54 78 56' stroke-opacity='0.22' stroke-width='2' fill='none'/>"
-    "<path d='M 32 238 C 12 222 10 178 24 152 C 34 134 48 122 52 104 L 98 104 "
-    "C 102 122 116 134 126 152 C 140 178 138 222 118 238 Z' fill-opacity='0.065' stroke='none'/>"
-    "<line x1='48' y1='104' x2='102' y2='104' stroke-opacity='0.26' stroke-width='2.2'/>"
-    "<line x1='20' y1='178' x2='130' y2='178' stroke-opacity='0.14' stroke-width='1.2' stroke-dasharray='4 4'/>"
-    "<path d='M 24 238 L 126 238 L 132 252 L 18 252 Z' fill-opacity='0.09' stroke-opacity='0.22' stroke-width='1.6'/>"
-    "<rect x='148' y='102' width='38' height='148' rx='4' fill-opacity='0.045' stroke-opacity='0.18' stroke-width='1.5'/>"
-    "<path d='M 155 118 C 179 124 155 138 179 144 C 155 150 179 164 155 170 "
-    "C 179 176 155 190 179 196 C 155 202 179 216 155 222' stroke-opacity='0.19' stroke-width='1.6' fill='none'/>"
-    "<line x1='186' y1='228' x2='206' y2='228' stroke-opacity='0.19' stroke-width='1.5'/>"
+    "<path d='M 32 340 C 10 320 8 270 24 238 C 36 216 48 208 52 194 L 56 108 "
+    "C 56 58 84 36 112 42 C 140 48 158 78 166 136' stroke-opacity='0.22' stroke-width='2' fill='none'/>"
+    "<path d='M 120 340 C 142 320 144 270 128 238 C 116 216 104 208 100 194 L 96 112 "
+    "C 96 84 86 70 74 72' stroke-opacity='0.22' stroke-width='2' fill='none'/>"
+    "<path d='M 32 340 C 10 320 8 270 24 238 C 36 216 48 208 52 194 L 100 194 "
+    "C 104 208 116 216 128 238 C 144 270 142 320 120 340 Z' fill-opacity='0.065' stroke='none'/>"
+    "<path d='M 52 194 L 56 112 L 96 112 L 100 194 Z' fill-opacity='0.04' stroke='none'/>"
+    "<line x1='46' y1='194' x2='106' y2='194' stroke-opacity='0.26' stroke-width='2.2'/>"
+    "<line x1='52' y1='132' x2='100' y2='132' stroke-opacity='0.18' stroke-width='1.4'/>"
+    "<line x1='18' y1='276' x2='134' y2='276' stroke-opacity='0.14' stroke-width='1.2' stroke-dasharray='4 4'/>"
+    "<path d='M 24 340 L 128 340 L 134 356 L 18 356 Z' fill-opacity='0.09' stroke-opacity='0.22' stroke-width='1.6'/>"
+    "<rect x='148' y='136' width='40' height='220' rx='5' fill-opacity='0.045' stroke-opacity='0.18' stroke-width='1.5'/>"
+    "<line x1='148' y1='148' x2='188' y2='148' stroke-opacity='0.12' stroke-width='1.1'/>"
+    "<path d='M 156 158 C 180 166 156 182 180 190 C 156 198 180 214 156 222 "
+    "C 180 230 156 246 180 254 C 156 262 180 278 156 286 C 180 294 156 310 180 318 "
+    "C 156 326 174 333 188 334' stroke-opacity='0.19' stroke-width='1.6' fill='none'/>"
+    "<line x1='188' y1='334' x2='208' y2='334' stroke-opacity='0.19' stroke-width='1.5'/>"
     "</g></svg>"
 )
 
 CSS = f"""
 <style>
 header[data-testid="stHeader"] {{ background: transparent; }}
-[data-testid="stStatusWidget"] {{ display: none !important; }}
+[data-testid="stStatusWidget"],
+[data-testid="stToolbarActions"] {{ display: none !important; }}
 [data-testid="stSidebarCollapseButton"] {{
     visibility: visible !important;
     opacity: 1 !important;
@@ -165,8 +170,8 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
         url("{CANE_LEFT}"),
         url("{STILL_RIGHT}"),
         radial-gradient(600px 340px at 50% 10%, rgba(212, 175, 55, 0.11), transparent 70%);
-    background-position: left 0px bottom 0px, right 28px bottom 22vh, center top;
-    background-size: 385px auto, 190px auto, auto;
+    background-position: left 0px bottom 0px, right 28px bottom 112px, center top;
+    background-size: 385px auto, 205px auto, auto;
     background-repeat: no-repeat;
     background-attachment: fixed;
 }}
@@ -176,7 +181,7 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
 }}
 @media (max-width: 1200px) {{
     [data-testid="stAppViewContainer"] {{
-        background-size: 385px auto, 145px auto, auto;
+        background-size: 385px auto, 160px auto, auto;
     }}
 }}
 @media (max-width: 820px) {{
@@ -195,7 +200,10 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
     font-size: 0.74rem; color: rgba(238, 242, 246, 0.42); overflow: hidden;
 }}
 .disclaimer-inner {{ display: inline-block; white-space: nowrap; transition: color 0.3s ease; }}
-.ee-word.ee-active {{ pointer-events: auto; cursor: pointer; transition: color 0.18s ease; }}
+.ee-word.ee-active {{
+    pointer-events: auto; cursor: pointer; transition: color 0.18s ease;
+    padding: 3px 1px;
+}}
 .ee-word.ee-active:hover {{
     color: rgba(228, 197, 106, 0.92);
     text-decoration: underline dotted rgba(212, 175, 55, 0.6);
@@ -393,6 +401,18 @@ img[data-testid="stChatMessageAvatarImage"] {{
 }}
 /* the frame that holds the helper script takes no room */
 [data-testid="stElementContainer"]:has([data-testid="stIFrame"]) {{ display: none; }}
+@media (max-width: 640px) {{
+    [data-testid="stMainBlockContainer"] {{ padding-top: 3.2rem; }}
+    .hero {{ padding: 0.6rem 0 1.2rem; }}
+    .hero img {{ width: 116px; height: 116px; margin-bottom: 0.9rem; }}
+    .st-key-examples button {{ min-height: 4.3rem; padding: 0.7rem 0.9rem; }}
+    [data-testid="stBottomBlockContainer"] {{ padding-bottom: 3.1rem !important; }}
+    .disclaimer {{
+        bottom: 0.38rem; padding: 0 124px 0 16px;
+        text-align: left; font-size: 0.68rem; line-height: 1.3;
+    }}
+    .disclaimer-inner {{ white-space: normal; }}
+}}
 </style>
 """
 
@@ -810,20 +830,15 @@ win._rumEE = (ev) => {
     inner.style.color = "rgba(228, 197, 106, " + glow.toFixed(2) + ")";
   }
 
-  // The bar spans the whole window (its positioned parent is stBottom), so on a wide
-  // screen the text needed 20+ clicks to reach its edge: measure against the chat column.
+  // On desktop (single line) measure against the chat column while keeping clear of
+  // Streamlit Cloud's bottom-right badges. On phones (.disclaimer wraps left of the
+  // badges), trigger cleanly after 6 taps.
+  const wide = win.innerWidth > 640;
   const column = doc.querySelector('[data-testid="stBottomBlockContainer"]');
-  // Streamlit Cloud puts its buttons (crown, avatar) over the bottom right corner, about
-  // 110 px: the centred text stays clear of them on both sides. Not on a phone: there the
-  // line is under them from the start, and keeping clear would leave no room at all.
-  const wide = bar.clientWidth >= 600;
-  const room = Math.min(wide ? bar.clientWidth - 2 * 110 : bar.clientWidth,
+  const room = Math.min(bar.clientWidth - 2 * 110,
                         column ? column.clientWidth : bar.clientWidth);
-  // offsetWidth: the width before any shrinking below (getBoundingClientRect includes it)
-  const tooWide = inner.offsetWidth >= room - 48;
-  if (tooWide && depth < 6) {
-    // Phone: the line is full after one or two clicks. Shrink it to fit, so the next
-    // word stays visible and clickable; the finale needs at least 6 clicks everywhere.
+  const tooWide = wide ? inner.offsetWidth >= room - 48 : depth >= 6;
+  if (wide && tooWide && depth < 6) {
     inner.style.transformOrigin = "center bottom";
     inner.style.transform = "scale(" + ((room - 48) / inner.offsetWidth).toFixed(3) + ")";
   } else if (tooWide) {
