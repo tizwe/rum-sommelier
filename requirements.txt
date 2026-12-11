@@ -1,0 +1,14 @@
+# torch without the GPU (CUDA) parts: several GB smaller, and the hosted demo has no GPU
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+httpx>=0.27
+llama-index-core>=0.14
+llama-index-vector-stores-postgres>=0.10
+llama-index-embeddings-huggingface>=0.9
+llama-index-llms-ollama>=0.12
+llama-index-llms-anthropic>=0.13
+llama-index-llms-openai>=0.9
+llama-index-llms-google-genai>=0.12
+python-dotenv>=1.0
+streamlit>=1.50
+beautifulsoup4>=4.12

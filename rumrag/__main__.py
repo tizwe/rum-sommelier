@@ -1,0 +1,82 @@
+"""CLI: python -m rumrag {scrape,scrape-forum,ingest,backfill,ask,probe}"""
+import argparse
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="rumrag")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("scrape", help="fetch rum pages from RumX into data/rums.jsonl")
+    s.add_argument("--limit", type=int, default=600)
+    s.add_argument("--delay", type=float, default=1.5)
+    s.add_argument("--parts", type=int, default=1, help="split the work between N processes")
+    s.add_argument("--part", type=int, default=0, help="which part this process does (0..N-1)")
+    f = sub.add_parser("scrape-forum", help="fetch two RumX forum categories into data/forum.jsonl")
+    f.add_argument("--delay", type=float, default=1.5)
+    sub.add_parser("ingest", help="chunk, embed and store in Postgres")
+    sub.add_parser("backfill", help="add age, ratings, base material and alcohol content to an "
+                                    "older database (no re-ingest)")
+    a = sub.add_parser("ask", help="ask the sommelier from the terminal")
+    a.add_argument("question")
+    # Hard filters, to test the retrieval. Normally the sommelier reads budget and wishes
+    # from the question itself and re-ranks instead of filtering.
+    a.add_argument("--min-price", type=float)
+    a.add_argument("--max-price", type=float)
+    a.add_argument("--min-rating", type=float)
+    a.add_argument("--include-sold-out", action="store_true",
+                   help="also rums without a current offer on RumX (usually sold out)")
+    a.add_argument("--show-context", action="store_true",
+                   help="also print the excerpts the LLM got to see (to debug retrieval)")
+    p = sub.add_parser("probe", help="ask a set of tricky test questions, write results to data/probe/")
+    p.add_argument("--provider", help="ollama, anthropic, openai or gemini (default: from .env)")
+    p.add_argument("--model", help="default: the provider's default model")
+    p.add_argument("--only", help="only these question numbers, e.g. 3,4,10")
+    p.add_argument("--pause", type=float, help="seconds between questions (default 10 for cloud)")
+    p.add_argument("--questions", help="file with your own QUESTIONS list (same format)")
+    args = ap.parse_args()
+
+    if args.cmd == "scrape":
+        from .scrape import scrape
+        scrape(args.limit, args.delay, part=args.part, parts=args.parts)
+    elif args.cmd == "scrape-forum":
+        from .scrape_forum import scrape_forum
+        scrape_forum(args.delay)
+    elif args.cmd == "ingest":
+        from .ingest import ingest
+        ingest()
+    elif args.cmd == "backfill":
+        from .ingest import backfill
+        backfill()
+    elif args.cmd == "probe":
+        from .probe import probe
+        only = [int(n) for n in args.only.split(",")] if args.only else None
+        probe(args.provider, args.model, only, args.pause, args.questions)
+    else:
+        from .sommelier import Sommelier
+        sommelier = Sommelier()
+        answer, sources = sommelier.ask(args.question, min_price=args.min_price,
+                                        max_price=args.max_price, min_rating=args.min_rating,
+                                        include_sold_out=args.include_sold_out)
+        if args.show_context:
+            w = sommelier.last_wishes
+            print(f"intent: {w.intent}  search query: {w.query}  names: {w.names or '-'}  reference: {w.reference or '-'}  "
+                  f"rums: {w.rums or '-'}\n"
+                  f"wishes: {w.describe(sommelier.last_step_up)}")
+            for n in sommelier.last_context:
+                m = n.node.metadata
+                text = " ".join(n.node.get_content().split())
+                print(f"--- [{m['ref']}] {m.get('part', m['kind'])}: {m['name']}\n{text[:400]} ...")
+            print("=" * 80)
+        print(answer + "\n")
+        for heading, cited in (("Quellen:", True), ("Weitere Treffer der Suche:", False)):
+            group = [s for s in sources if s.cited == cited]
+            if group:
+                print(heading)
+            for s in group:
+                price = f"ab {s.price_eur:.0f} €" if s.price_eur else "kein Angebot"
+                extra = (f"  {s.score()}  {price}  {s.strength()}" if s.kind == "rum"
+                         else "  (Forum)")
+                print(f"  [{s.ref}] {s.name}{extra}  {s.url}")
+
+
+if __name__ == "__main__":
+    main()

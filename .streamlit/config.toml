@@ -1,0 +1,17 @@
+[client]
+toolbarMode = "minimal"
+# crashes show a short notice, not a traceback (that still goes to the terminal / app log)
+showErrorDetails = "none"
+
+[theme]
+base = "dark"
+primaryColor = "#D4AF37"
+backgroundColor = "#0D1B2A"
+secondaryBackgroundColor = "#132336"
+textColor = "#EEF2F6"
+borderColor = "#24364B"
+linkColor = "#E4C56A"
+font = "'Josefin Sans':https://fonts.googleapis.com/css2?family=Josefin+Sans:wght@400;500;600;700&display=swap"
+headingFont = "'Playfair Display':https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&display=swap"
+baseRadius = "0.75rem"
+buttonRadius = "0.75rem"
