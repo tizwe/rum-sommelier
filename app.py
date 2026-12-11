@@ -165,7 +165,7 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
         url("{CANE_LEFT}"),
         url("{STILL_RIGHT}"),
         radial-gradient(600px 340px at 50% 10%, rgba(212, 175, 55, 0.11), transparent 70%);
-    background-position: left 0px bottom 0px, right 28px bottom 116px, center top;
+    background-position: left 0px bottom 0px, right 28px bottom 22vh, center top;
     background-size: 385px auto, 190px auto, auto;
     background-repeat: no-repeat;
     background-attachment: fixed;
@@ -810,7 +810,20 @@ win._rumEE = (ev) => {
     inner.style.color = "rgba(228, 197, 106, " + glow.toFixed(2) + ")";
   }
 
-  if (inner.getBoundingClientRect().width >= bar.clientWidth - 48) {
+  // The bar spans the whole window (its positioned parent is stBottom), so on a wide
+  // screen the text needed 20+ clicks to reach its edge: measure against the chat column.
+  const column = doc.querySelector('[data-testid="stBottomBlockContainer"]');
+  // Streamlit Cloud puts its buttons (crown, avatar) over the bottom right corner, about
+  // 110 px: the centred text must stay clear of them on both sides on narrow screens.
+  const room = Math.min(bar.clientWidth - 2 * 110, column ? column.clientWidth : bar.clientWidth);
+  // offsetWidth: the width before any shrinking below (getBoundingClientRect includes it)
+  const tooWide = inner.offsetWidth >= room - 48;
+  if (tooWide && depth < 6) {
+    // Phone: the line is full after one or two clicks. Shrink it to fit, so the next
+    // word stays visible and clickable; the finale needs at least 6 clicks everywhere.
+    inner.style.transformOrigin = "center bottom";
+    inner.style.transform = "scale(" + ((room - 48) / inner.offsetWidth).toFixed(3) + ")";
+  } else if (tooWide) {
     // Overflow! Trigger ship-deck shake, rum-cannon particle burst & paradox certificate
     inner.querySelectorAll(".ee-active").forEach(el => el.classList.remove("ee-active"));
     doc.body.classList.remove("ee-shaking");
@@ -899,6 +912,7 @@ win._rumEE = (ev) => {
       win.cancelAnimationFrame(rafId);
       setTimeout(() => { backdrop.remove(); canvas.remove(); }, 320);
       inner.style.color = "";
+      inner.style.transform = "";
       inner.innerHTML = 'Privates Hobbyprojekt – steht in keiner Verbindung zu ' +
         '<span class="ee-word ee-active" data-next="Oliver">RumX</span><span class="ee-dot">.</span>';
     };
