@@ -200,11 +200,14 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
     font-size: 0.74rem; color: rgba(238, 242, 246, 0.42); overflow: hidden;
 }}
 .disclaimer-inner {{ display: inline-block; white-space: nowrap; transition: color 0.3s ease; }}
-.ee-word.ee-active {{
+.ee-word.ee-active,
+.ee-word2.ee-active {{
     pointer-events: auto; cursor: pointer; transition: color 0.18s ease;
+    color: rgba(228, 197, 106, 0.65);
     padding: 3px 1px;
 }}
-.ee-word.ee-active:hover {{
+.ee-word.ee-active:hover,
+.ee-word2.ee-active:hover {{
     color: rgba(228, 197, 106, 0.92);
     text-decoration: underline dotted rgba(212, 175, 55, 0.6);
     text-underline-offset: 2px;
@@ -254,7 +257,11 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
     font-family: 'Playfair Display', Georgia, serif;
     font-size: 1.75rem; margin: 0 0 0.6rem; color: #F5E6B3;
 }}
-.ee-card p {{ font-size: 0.95rem; line-height: 1.55; color: rgba(238, 242, 246, 0.85); margin: 0 0 1.35rem; }}
+.ee-card p {{ font-size: 0.95rem; line-height: 1.55; color: rgba(238, 242, 246, 0.85); margin: 0 0 1.05rem; }}
+.ee-card .ee-sub {{
+    font-size: 0.8rem; line-height: 1.45; color: rgba(238, 242, 246, 0.56);
+    margin: -0.35rem 0 1.3rem; transition: color 0.3s ease;
+}}
 .ee-btn {{
     background: linear-gradient(135deg, #D4AF37, #B89124); color: #0D1B2A;
     border: none; border-radius: 0.65rem; padding: 0.6rem 1.45rem;
@@ -409,7 +416,7 @@ img[data-testid="stChatMessageAvatarImage"] {{
     [data-testid="stBottomBlockContainer"] {{ padding-bottom: 3.1rem !important; }}
     .disclaimer {{
         bottom: 0.38rem; padding: 0 124px 0 16px;
-        text-align: left; font-size: 0.68rem; line-height: 1.3;
+        text-align: center; font-size: 0.68rem; line-height: 1.3;
     }}
     .disclaimer-inner {{ white-space: normal; }}
 }}
@@ -825,10 +832,6 @@ win._rumEE = (ev) => {
   inner.insertBefore(chunk, dot);
 
   const depth = inner.querySelectorAll(".ee-word").length - 1;
-  if (depth >= 4) {
-    const glow = Math.min(0.45 + depth * 0.04, 0.95);
-    inner.style.color = "rgba(228, 197, 106, " + glow.toFixed(2) + ")";
-  }
 
   // On desktop (single line) measure against the chat column while keeping clear of
   // Streamlit Cloud's bottom-right badges. On phones (.disclaimer wraps left of the
@@ -919,7 +922,9 @@ win._rumEE = (ev) => {
       '<div class="ee-tag">100 % Fassstärke · ' + depth + '× verschachtelt</div>' +
       '<h2>RumX-Paradoxon ausgelöst!</h2>' +
       '<p>Du hast <b>RumX von Oliver von RumX</b> bis ans Ende des Horizonts verfolgt. ' +
-      'Dafür geht virtuell ein Glas <b>Caroni 1996</b> aufs Haus – steht aber weiterhin in keiner Verbindung zu RumX.</p>' +
+      'Dafür geht virtuell ein Glas <b>Caroni 1996</b> aufs Haus.</p>' +
+      '<p class="ee-sub">Das Projekt steht aber weiterhin in keiner Verbindung zu ' +
+      '<span class="ee-word2 ee-active" data-next="Oliver">RumX</span><span class="ee-dot2">.</span></p>' +
       '<button class="ee-btn" type="button">Weitersegeln</button>' +
       '</div>';
     doc.body.appendChild(backdrop);
@@ -935,6 +940,27 @@ win._rumEE = (ev) => {
         '<span class="ee-word ee-active" data-next="Oliver">RumX</span><span class="ee-dot">.</span>';
     };
     backdrop.addEventListener("click", (e) => {
+      const w2 = e.target && e.target.closest && e.target.closest(".ee-word2.ee-active");
+      if (w2) {
+        const sub = w2.closest(".ee-sub");
+        const dot2 = sub && sub.querySelector(".ee-dot2");
+        if (!sub || !dot2) return;
+        const n2 = w2.dataset.next || "Oliver";
+        const a2 = n2 === "Oliver" ? "RumX" : "Oliver";
+        w2.classList.remove("ee-active");
+        const c2 = doc.createElement("span");
+        c2.className = "ee-pop";
+        c2.innerHTML = '&nbsp;von <span class="ee-word2 ee-active" data-next="' + a2 + '">' + n2 + '</span>';
+        sub.insertBefore(c2, dot2);
+        const d2 = sub.querySelectorAll(".ee-word2").length - 1;
+        if (d2 >= 4) {
+          sub.querySelectorAll(".ee-active").forEach(el => el.classList.remove("ee-active"));
+          const dest = atob("aHR0cHM6Ly93d3cueW91dHViZS5jb20vd2F0Y2g/dj1RRGlhM2UxMmN6Yw==");
+          const opened = win.open(dest, "_blank", "noopener");
+          if (!opened) win.location.href = dest;
+        }
+        return;
+      }
       if (e.target === backdrop || e.target.closest(".ee-btn")) close();
     });
     const onKey = (e) => { if (e.key === "Escape") { close(); doc.removeEventListener("keydown", onKey); } };
