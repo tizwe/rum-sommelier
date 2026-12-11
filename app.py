@@ -453,8 +453,12 @@ def model_options(provider: str, api_key: str) -> tuple[list[str], int]:
             options.insert(0, default)
     else:
         default = config.PROVIDERS[provider]
-    if FALLBACK and provider == FALLBACK[0] and not api_key and provider != config.LLM_PROVIDER:
-        options, default = [FALLBACK[1]], FALLBACK[1]  # the owner's key: the cheap model only
+    if provider in ("anthropic", "openai") and not api_key:
+        # On the owner's paid key, offer only the cheapest/configured model (no Sonnet/Opus).
+        cheap = (FALLBACK[1] if FALLBACK and provider == FALLBACK[0]
+                 else default if default in options
+                 else options[0] if options else default)
+        options, default = [cheap], cheap
     if not options:  # Ollama not running: show the default, the error comes when asking
         options = [default]
     return options, options.index(default) if default in options else 0
