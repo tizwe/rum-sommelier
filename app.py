@@ -218,31 +218,33 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
     to {{ opacity: 1; transform: translateY(0); }}
 }}
 @keyframes ee-shake {{
-    0%, 100% {{ transform: translate(0, 0) rotate(0deg); }}
-    15% {{ transform: translate(-7px, 4px) rotate(-0.6deg); }}
-    30% {{ transform: translate(7px, -5px) rotate(0.6deg); }}
-    45% {{ transform: translate(-6px, -3px) rotate(-0.5deg); }}
-    60% {{ transform: translate(6px, 4px) rotate(0.5deg); }}
-    75% {{ transform: translate(-4px, 2px) rotate(-0.3deg); }}
-    90% {{ transform: translate(3px, -2px) rotate(0.2deg); }}
+    0%, 100% {{ transform: translate3d(0, 0, 0); }}
+    18% {{ transform: translate3d(-5px, 2px, 0); }}
+    36% {{ transform: translate3d(5px, -3px, 0); }}
+    54% {{ transform: translate3d(-4px, -2px, 0); }}
+    72% {{ transform: translate3d(3px, 2px, 0); }}
+    88% {{ transform: translate3d(-2px, 1px, 0); }}
 }}
-.ee-shaking {{ animation: ee-shake 0.65s ease-in-out; }}
+.ee-shaking {{ animation: ee-shake 0.45s ease-out; will-change: transform; }}
 .ee-backdrop {{
     position: fixed; inset: 0; z-index: 99990;
-    background: rgba(7, 15, 24, 0.76); backdrop-filter: blur(6px);
+    background: rgba(7, 15, 24, 0.80);
     display: flex; align-items: center; justify-content: center;
-    opacity: 0; transition: opacity 0.35s ease;
+    opacity: 0; transition: opacity 0.28s ease;
+    will-change: opacity;
 }}
 .ee-backdrop.ee-show {{ opacity: 1; }}
 .ee-card {{
-    position: relative; z-index: 99999; max-width: 440px; width: calc(100% - 2rem);
+    position: relative; z-index: 2; max-width: 440px; width: calc(100% - 2rem);
     background: radial-gradient(380px 240px at 50% 0%, rgba(212, 175, 55, 0.16), transparent 72%), #102033;
     border: 1.5px solid rgba(212, 175, 55, 0.65); border-radius: 1rem;
     padding: 2rem 1.8rem 1.6rem; text-align: center; color: #EEF2F6;
     box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 40px rgba(212, 175, 55, 0.18);
-    transform: scale(0.86) translateY(14px); transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+    transform: scale(0.9) translate3d(0, 12px, 0);
+    transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
 }}
-.ee-backdrop.ee-show .ee-card {{ transform: scale(1) translateY(0); }}
+.ee-backdrop.ee-show .ee-card {{ transform: scale(1) translate3d(0, 0, 0); }}
 .ee-card img {{
     width: 108px; height: 108px; border-radius: 50%;
     border: 2px solid #D4AF37; margin-bottom: 1rem;
@@ -891,66 +893,109 @@ win._rumEE = (ev) => {
     inner.style.transformOrigin = "center bottom";
     inner.style.transform = "scale(" + ((room - 48) / inner.offsetWidth).toFixed(3) + ")";
   } else if (tooWide) {
-    // Overflow! Trigger ship-deck shake, rum-cannon particle burst & paradox certificate
+    // Overflow! Gentle shake on #stMain (not body, so position:fixed never jumps),
+    // pre-rendered GPU-friendly particle sprites with delta-time physics, and modal card.
     inner.querySelectorAll(".ee-active").forEach(el => el.classList.remove("ee-active"));
-    doc.body.classList.remove("ee-shaking");
-    void doc.body.offsetWidth;
-    doc.body.classList.add("ee-shaking");
-    setTimeout(() => doc.body.classList.remove("ee-shaking"), 700);
+    const main = doc.getElementById("stMain");
+    if (main) {
+      main.classList.remove("ee-shaking");
+      void main.offsetWidth;
+      main.classList.add("ee-shaking");
+      setTimeout(() => main.classList.remove("ee-shaking"), 480);
+    }
+
+    const logoSrc = (doc.querySelector(".hero img, .sidebar-brand img") || {}).src || "";
+    const backdrop = doc.createElement("div");
+    backdrop.className = "ee-backdrop";
 
     const canvas = doc.createElement("canvas");
-    canvas.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:99995;";
-    canvas.width = win.innerWidth;
-    canvas.height = win.innerHeight;
-    doc.body.appendChild(canvas);
+    canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;";
+    const dpr = Math.min(win.devicePixelRatio || 1, 2);
+    const w = win.innerWidth;
+    const h = win.innerHeight;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    backdrop.appendChild(canvas);
+
+    const card = doc.createElement("div");
+    card.className = "ee-card";
+    card.innerHTML =
+      (logoSrc ? '<img src="' + logoSrc + '" alt="Rum-Sommelier">' : '') +
+      '<div class="ee-tag">100 % Fassstärke · ' + depth + '× verschachtelt</div>' +
+      '<h2>RumX-Paradoxon ausgelöst!</h2>' +
+      '<p>Du hast <b>RumX von Oliver von RumX</b> bis ans Ende des Horizonts verfolgt. ' +
+      'Dafür geht virtuell ein Glas <b>Caroni 1996</b> aufs Haus.</p>' +
+      '<p class="ee-sub">Das Projekt steht aber weiterhin in keiner Verbindung zu ' +
+      '<span class="ee-word2 ee-active" data-next="Oliver">RumX</span><span class="ee-dot2">.</span></p>' +
+      '<button class="ee-btn" type="button">Weitersegeln</button>';
+    backdrop.appendChild(card);
+    doc.body.appendChild(backdrop);
+    win.requestAnimationFrame(() => backdrop.classList.add("ee-show"));
+
+    // Pre-render emoji sprites once so each frame only does fast drawImage blits
     const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
     const icons = ["🥃", "🏴‍☠️", "🌴", "✨", "🪙", "⚓"];
+    const sprites = icons.map((glyph) => {
+      const off = doc.createElement("canvas");
+      off.width = 48;
+      off.height = 48;
+      const octx = off.getContext("2d");
+      octx.font = "32px sans-serif";
+      octx.textAlign = "center";
+      octx.textBaseline = "middle";
+      octx.fillText(glyph, 24, 26);
+      return off;
+    });
     const colors = ["#D4AF37", "#F5E6B3", "#E89B3C", "#4FD1C5", "#FFFFFF"];
     const parts = [];
-    for (let i = 0; i < 140; i++) {
+    for (let i = 0; i < 84; i++) {
       const fromLeft = i % 2 === 0;
-      const x = fromLeft ? win.innerWidth * 0.12 : win.innerWidth * 0.88;
-      const y = win.innerHeight * 0.94;
-      const angle = (fromLeft ? -Math.PI / 3 : -2 * Math.PI / 3) + (Math.random() - 0.5) * 0.9;
-      const speed = 9 + Math.random() * 14;
+      const x = fromLeft ? w * 0.1 : w * 0.9;
+      const y = h * 0.94;
+      const angle = (fromLeft ? -Math.PI / 3 : -2 * Math.PI / 3) + (Math.random() - 0.5) * 0.85;
+      const speed = 560 + Math.random() * 580;  // px/sec
       parts.push({
         x, y,
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 3,
+        vy: Math.sin(angle) * speed - 120,
         rot: Math.random() * Math.PI * 2,
-        vr: (Math.random() - 0.5) * 0.24,
-        size: 10 + Math.random() * 16,
-        icon: i % 3 === 0 ? icons[i % icons.length] : null,
+        vr: (Math.random() - 0.5) * 8,
+        size: 12 + Math.random() * 14,
+        sprite: i % 4 === 0 ? sprites[i % sprites.length] : null,
         color: colors[i % colors.length],
         life: 1,
-        decay: 0.0055 + Math.random() * 0.004,
+        decay: 0.34 + Math.random() * 0.18,     // per sec (~2.3–2.9 s)
       });
     }
     let rafId = 0;
-    const tick = () => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    let lastTs = 0;
+    const tick = (ts) => {
+      const dt = lastTs ? Math.min((ts - lastTs) / 1000, 0.05) : 1 / 60;
+      lastTs = ts;
+      ctx.clearRect(0, 0, w, h);
+      const drag = Math.pow(0.62, dt);
       let alive = false;
       for (const p of parts) {
         if (p.life <= 0) continue;
         alive = true;
-        p.vy += 0.26;
-        p.vx *= 0.992;
-        p.x += p.vx;
-        p.y += p.vy;
-        p.rot += p.vr;
-        p.life -= p.decay;
+        p.vy += 880 * dt;
+        p.vx *= drag;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.rot += p.vr * dt;
+        p.life -= p.decay * dt;
+        const alpha = p.life < 0.25 ? Math.max(0, p.life / 0.25) : 1;
         ctx.save();
-        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.globalAlpha = alpha;
         ctx.translate(p.x, p.y);
         ctx.rotate(p.rot);
-        if (p.icon) {
-          ctx.font = p.size + "px sans-serif";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(p.icon, 0, 0);
+        if (p.sprite) {
+          const s = p.size * 1.15;
+          ctx.drawImage(p.sprite, -s / 2, -s / 2, s, s);
         } else {
           ctx.fillStyle = p.color;
-          ctx.fillRect(-p.size * 0.35, -p.size * 0.18, p.size * 0.7, p.size * 0.36);
+          ctx.fillRect(-p.size * 0.35, -p.size * 0.16, p.size * 0.7, p.size * 0.32);
         }
         ctx.restore();
       }
@@ -959,27 +1004,10 @@ win._rumEE = (ev) => {
     };
     rafId = win.requestAnimationFrame(tick);
 
-    const logoSrc = (doc.querySelector(".hero img, .sidebar-brand img") || {}).src || "";
-    const backdrop = doc.createElement("div");
-    backdrop.className = "ee-backdrop";
-    backdrop.innerHTML =
-      '<div class="ee-card">' +
-      (logoSrc ? '<img src="' + logoSrc + '" alt="Rum-Sommelier">' : '') +
-      '<div class="ee-tag">100 % Fassstärke · ' + depth + '× verschachtelt</div>' +
-      '<h2>RumX-Paradoxon ausgelöst!</h2>' +
-      '<p>Du hast <b>RumX von Oliver von RumX</b> bis ans Ende des Horizonts verfolgt. ' +
-      'Dafür geht virtuell ein Glas <b>Caroni 1996</b> aufs Haus.</p>' +
-      '<p class="ee-sub">Das Projekt steht aber weiterhin in keiner Verbindung zu ' +
-      '<span class="ee-word2 ee-active" data-next="Oliver">RumX</span><span class="ee-dot2">.</span></p>' +
-      '<button class="ee-btn" type="button">Weitersegeln</button>' +
-      '</div>';
-    doc.body.appendChild(backdrop);
-    setTimeout(() => backdrop.classList.add("ee-show"), 320);
-
     const close = () => {
       backdrop.classList.remove("ee-show");
       win.cancelAnimationFrame(rafId);
-      setTimeout(() => { backdrop.remove(); canvas.remove(); }, 320);
+      setTimeout(() => backdrop.remove(), 300);
       inner.style.color = "";
       inner.style.transform = "";
       inner.innerHTML = 'Privates Hobbyprojekt – steht in keiner Verbindung zu ' +
