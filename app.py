@@ -814,8 +814,11 @@ win._rumEE = (ev) => {
   // screen the text needed 20+ clicks to reach its edge: measure against the chat column.
   const column = doc.querySelector('[data-testid="stBottomBlockContainer"]');
   // Streamlit Cloud puts its buttons (crown, avatar) over the bottom right corner, about
-  // 110 px: the centred text must stay clear of them on both sides on narrow screens.
-  const room = Math.min(bar.clientWidth - 2 * 110, column ? column.clientWidth : bar.clientWidth);
+  // 110 px: the centred text stays clear of them on both sides. Not on a phone: there the
+  // line is under them from the start, and keeping clear would leave no room at all.
+  const wide = bar.clientWidth >= 600;
+  const room = Math.min(wide ? bar.clientWidth - 2 * 110 : bar.clientWidth,
+                        column ? column.clientWidth : bar.clientWidth);
   // offsetWidth: the width before any shrinking below (getBoundingClientRect includes it)
   const tooWide = inner.offsetWidth >= room - 48;
   if (tooWide && depth < 6) {
