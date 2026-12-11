@@ -14,7 +14,7 @@ from nltk.stem.snowball import SnowballStemmer
 import re
 from collections.abc import Callable
 from datetime import date
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from llama_index.core import PromptTemplate, QueryBundle, Settings
 from llama_index.core.llms import LLM
@@ -54,7 +54,8 @@ PROMPT = PromptTemplate(
     "(\"Stroh 80 [RX1570]\"), a forum thread at the end of the sentence that uses it "
     "([F45]).\n"
     "- Start with the answer itself: no greeting, no introducing yourself, no closing "
-    "offer. At most about {words} words.\n"
+    "offer. Say what is worth saying and stop: short when there is little to tell, at "
+    "most about {words} words.\n"
     "- Only rarely, where it fits on its own, one short good-natured aside; most answers "
     "have none. Never at anyone's expense.\n\n"
     "This is how you sound (an example for the tone only, not for content or layout):\n"
@@ -712,7 +713,9 @@ class Sommelier:
                       language=language,
                       today=date.today().strftime("%d %B %Y"),
                       # a general question needs less room, six rums need more
-                      words=100 if wishes.intent == "question" else max(150, 35 * len(picked)),
+                      # (raised by half: 17 of 46 test answers used 90 % or more of the old
+                      # 100 / max(150, 35 per rum), leaving no room for practical hints)
+                      words=150 if wishes.intent == "question" else max(225, 52 * len(picked)),
                       query_str=question)  # the answer uses the original question
         answer = _complete(llm, PROMPT, **fields)
         if language == "German" and not looks_german(answer):
@@ -822,10 +825,8 @@ class Sommelier:
                 meta.setdefault(hit.node.metadata["ref"], hit.node.metadata)
         else:
             relevance, meta = self._candidates(query, rum_filters, k)
-        if wishes.intent != "recommend":
-            # asking about rums or a general question: just the best matches, no wishes
-            n = n_rums if wishes.intent == "about" else 2
-            return sorted(relevance, key=relevance.get, reverse=True)[:n], None, {}
+        if wishes.intent == "about":  # asking about rums: just the best matches
+            return sorted(relevance, key=relevance.get, reverse=True)[:n_rums], None, {}
         # The best matches overall may all be too expensive or too weak: also look among the
         # rums that meet the budget (up to the "a bit more" range) and the minimum alcohol
         # content, so the ranking has fitting ones to choose from.
@@ -875,6 +876,13 @@ class Sommelier:
             for ref, score in more.items():
                 relevance[ref] = max(relevance.get(ref, 0.0), score)
             meta.update(more_meta)
+        if wishes.intent == "question":
+            # Examples for a general question. The best text matches alone were chance ("how
+            # strong may rum be?" -> a 66.6 % single cask with 14 ratings, introduced with
+            # "Denk nur an ..."): an example only helps if the reader may know it, so well-known
+            # rums, and the wishes in the question count ("most alcohol" -> strong ones).
+            return rank(relevance, meta, replace(wishes, popular=True), 2,
+                        self.population)[0], None, {}
         # The use they named ("baking rum balls") is searched on its own and counts like a
         # wish. The query also holds the styles an expert would pick for it, and those words
         # drowned the use: with "rum balls baking dark molasses Jamaican aged" Stroh 80, whose
