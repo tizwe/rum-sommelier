@@ -143,7 +143,30 @@ def vector_store() -> PGVectorStore:
 
     event.listen(store._engine, "connect", iterative_scan)
     store._engine.dispose()  # connections opened during setup lack it: start fresh
+    _metadata_indexes(store._engine)
     return store
+
+
+def _metadata_indexes(db) -> None:
+    """Indexes on the rum id and the kind of chunk. Per answer about twenty searches filter
+    by them (each picked rum's profile and reviews, the forum threads), and without an index
+    each one read the whole table: 0.4 s for one rum's profile on a laptop, 15 s for a whole
+    answer, far more on the small hosted database. With them: well under a second.
+    Created once (a database restored from a dump brings them along)."""
+    from sqlalchemy import text
+    table = f"data_{config.TABLE}"
+    try:
+        with db.begin() as conn:
+            have = set(conn.execute(text("SELECT indexname FROM pg_indexes WHERE tablename = :t"),
+                                    {"t": table}).scalars())
+            new = [key for key in ("ref", "kind") if f"{table}_{key}_idx" not in have]
+            for key in new:
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {table}_{key}_idx "
+                                  f"ON {table} ((metadata_->>'{key}'))"))
+            if new:
+                conn.execute(text(f"ANALYZE {table}"))  # so the planner knows to use them
+    except Exception as e:  # a read-only user: search still works, only slower
+        print(f"no metadata indexes ({e.__class__.__name__}): searches will be slow")
 
 
 def load_index() -> VectorStoreIndex:
