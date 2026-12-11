@@ -196,6 +196,7 @@ class Wishes:
     cooking: bool = False         # for baking or cooking: the (neat) rating does not count
     use: str = ""                 # what it is for ("baking rum balls"): searched on its own
     award: str = ""               # "any" or a RumX award category (see awards.py)
+    award_missing: bool = False   # that category does not exist (that year): set by the code
     understood: bool = True       # False if the model's reply was no JSON (search as asked)
 
     def carry(self) -> dict:
@@ -296,7 +297,11 @@ class Wishes:
             parts.append("wants an old, long-aged rum")
         if self.age == "young":
             parts.append("wants a young or unaged rum")
-        if self.award:
+        if self.award_missing:
+            parts.append(f"asks about the RumX Community Award \"{self.award}\", which does "
+                         "not exist: say so first, then name what these rums did win (in the "
+                         "headings)")
+        elif self.award:
             parts.append("wants rums with a RumX Community Award" if self.award == "any" else
                          f"asks about the RumX Community Award \"{self.award}\" (the places "
                          "are in the headings)")

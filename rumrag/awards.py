@@ -79,6 +79,12 @@ class Awards:
         """Whether a wish names a category ("Best Rum up to €50"), not just "any" award."""
         return self._match(wish)[1]
 
+    def missing(self, wish: str) -> bool:
+        """A category was meant, but there is none by that name (that year): "Rum of the
+        Year 2025" (the category started in 2026)."""
+        words = _words(re.sub(r"\b20\d\d\b", " ", wish)) - {"any"}
+        return bool(words) and not self._match(wish)[1]
+
     def category_for(self, price: float) -> str | None:
         """The category for rums up to this price ("Best Rum up to €50" for 50), if exactly
         one is."""

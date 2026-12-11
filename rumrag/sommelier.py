@@ -27,8 +27,8 @@ from .awards import PLACES, Awards
 from .names import NameIndex
 from . import config
 from .setup import engine, load_index, make_llm
-from .wishes import (STEP_UP, UNDERSTAND, Population, Wishes, format_history, looks_german,
-                     parse_wishes, rank)
+from .wishes import (LIMITS, STEP_UP, UNDERSTAND, Population, Wishes, format_history,
+                     looks_german, parse_wishes, rank)
 
 log = logging.getLogger("rum-sommelier")
 
@@ -643,6 +643,13 @@ class Sommelier:
             earlier = [text for role, text in history or [] if role == "user"]
             if not earlier or looks_german(earlier[-1]):
                 wishes.language = "German"
+        # A number named now wins over a step of the same kind: "pur, aber unter 28 €"
+        # after a 13 € rum also came back as "cheaper" and became "below 12.61 €".
+        for what, keys in LIMITS.items():
+            if what in wishes.steps and any(
+                    getattr(wishes, key) and getattr(wishes, key) != (previous or {}).get(key)
+                    for key in keys[:2]):
+                del wishes.steps[what]
         # "zu teuer", "etwas mehr", "noch stärker": relative to the rums suggested last
         last = next((text for role, text in reversed(history or [])
                      if role == "assistant" and re.search(r"\bRX\d+\b", text)), "")
@@ -721,6 +728,8 @@ class Sommelier:
             # "Was hat bei den RumX Awards unter 50 € gewonnen?" understood as "RumX Awards"
             # plus a budget: the price is the category "Best Rum up to €50"
             wishes.award = self.awards.category_for(wishes.max_price) or wishes.award
+        if wishes.award and wishes.award != "any":
+            wishes.award_missing = self.awards.missing(wishes.award)
         if wishes.award and wishes.max_price and wishes.max_price == self.awards.price_limit(
                 wishes.award):
             # "unter 50 €" named the category "Best Rum up to €50", not a budget: as a budget
