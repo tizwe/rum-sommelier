@@ -83,8 +83,8 @@ def make_llm(provider: str | None = None, model: str | None = None, api_key: str
                        max_retries=retries + 1, http_options=http)
 
 
-BUSY = ("503", "unavailable", "overloaded", "529", "429", "resource_exhausted", "rate limit",
-        "timed out", "timeout")
+BUSY = ("503", "504", "502", "unavailable", "overloaded", "deadline_exceeded", "529", "429",
+        "resource_exhausted", "rate limit", "timed out", "timeout")
 
 
 def is_database_error(error: Exception) -> bool:
@@ -105,12 +105,19 @@ def is_busy(error: Exception) -> bool:
     return any(s in text for s in BUSY)
 
 
+# Cloud Postgres (e.g. Neon) closes idle connections after a few minutes: test each pooled
+# connection before use and recycle older ones so requests after a pause don't hit stale sockets.
+POOL_KWARGS = {"pool_pre_ping": True, "pool_recycle": 240}
+
+
 def engine():
     """A plain SQLAlchemy connection to the database, for queries outside LlamaIndex."""
     from sqlalchemy import create_engine
+    from sqlalchemy.engine import URL
     pg = config.PG
-    return create_engine(f"postgresql+psycopg2://{pg['user']}:{pg['password']}"
-                         f"@{pg['host']}:{pg['port']}/{pg['database']}")
+    url = URL.create("postgresql+psycopg2", username=pg["user"], password=pg["password"],
+                     host=pg["host"], port=int(pg["port"]), database=pg["database"])
+    return create_engine(url, **POOL_KWARGS)
 
 
 def vector_store() -> PGVectorStore:
@@ -122,6 +129,7 @@ def vector_store() -> PGVectorStore:
         text_search_config="english",
         hnsw_kwargs={"hnsw_m": 16, "hnsw_ef_construction": 64, "hnsw_ef_search": 40,
                      "hnsw_dist_method": "vector_cosine_ops"},
+        create_engine_kwargs=POOL_KWARGS,
     )
     # The HNSW index finds the 40 nearest chunks first and applies the filters afterwards:
     # with a rare combination (under 70 €, 55 % or more, rated 8.5+) none of the 40 may
