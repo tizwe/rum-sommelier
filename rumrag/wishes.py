@@ -35,7 +35,7 @@ UNDERSTAND = PromptTemplate(
     "Reply with one JSON object only, no other text:\n"
     '{"intent": "recommend", "language": "German", "query": "...", "names": [], '
     '"reference": [], "rums": [], '
-    '"max_price": null, "min_price": null, "around_price": null, "price": null, "rating": null, "min_rating": null, "min_abv": null, '
+    '"max_price": null, "min_price": null, "around_price": null, "price": null, "rating": null, "min_rating": null, "min_abv": null, "max_abv": null, '
     '"strength": null, "count": null, "sold_out": false, "countries": [], "material": null, '
     '"min_age": null, "age": null, "popular": false, "forum": false, "variety": false, "steps": {}, "unsweetened": false, "real_rum": false, "cooking": false, "use": "", "award": ""}\n'
     "- intent: \"recommend\" if they want rum suggestions; \"about\" if they ask about "
@@ -76,7 +76,8 @@ UNDERSTAND = PromptTemplate(
     "- around_price: a price they aim at rather than a limit (\"um die 40 €\", \"ca. 50 "
     "€\", \"so 30 Euro\" -> 40, 50, 30); then max_price and min_price stay null. Else null.\n"
     "- price: \"low\" if they want something cheap or good value, or a rum for mixing "
-    "(cocktails, cola) or for baking and cooking (Rumkugeln, Rumtopf), where an expensive "
+    "(cocktails, cola, punch, Feuerzangenbowle) or for baking and cooking (Rumkugeln, "
+    "Rumtopf), where an expensive "
     "bottle would be wasted; \"high\" only if they "
     "explicitly want something expensive or luxurious (\"best\" alone is no price wish); "
     "else null.\n"
@@ -84,8 +85,9 @@ UNDERSTAND = PromptTemplate(
     "safe choice), \"low\" if they ask for bad rums, else null.\n"
     "- min_rating: the minimum RumX rating if a number is named, on RumX's 0-10 scale "
     "(\"über 8\" -> 8; \"über 85 Punkte\" -> 8.5), else null.\n"
-    "- min_abv: the minimum alcohol content in % if a number is named (\"mindestens 55 %\" "
-    "-> 55), else null.\n"
+    "- min_abv, max_abv: the minimum / maximum alcohol content in % if a number is named "
+    "(\"mindestens 55 %\" -> min_abv 55; \"höchstens 40 %\" -> max_abv 40), or if what "
+    "they want it for needs one (Feuerzangenbowle and Rumtopf: min_abv 54), else null.\n"
     "- strength: \"high\" if they want a lot of alcohol (overproof, cask strength, "
     "Fassstärke), \"low\" if they want little alcohol, else null. Strong or intense "
     "flavour alone is no strength wish.\n"
@@ -184,7 +186,7 @@ class Wishes:
     # compared with the rums suggested last, e.g. {"price": "less"} ("zu teuer"),
     # {"alcohol": "more"} ("noch stärker"); the limits follow from those rums (see follow)
     steps: dict[str, str] = field(default_factory=dict)
-    max_abv: float | None = None     # set by steps only
+    max_abv: float | None = None     # "höchstens 40 %", or set by steps
     max_age: float | None = None
     max_rating: float | None = None
     unsweetened: bool = False     # "ohne Zucker": only rums RumX tags unsweetened
@@ -202,7 +204,7 @@ class Wishes:
         understood from the chat text alone, so a budget the code had worked out ("zu teuer"
         -> up to 22 €) was gone with the next follow-up ("und etwas stärker?" -> 400 €)."""
         keep = ("intent", "query", "max_price", "min_price", "price", "rating", "min_rating",
-                "min_abv", "strength", "count", "sold_out", "countries", "material",
+                "min_abv", "max_abv", "strength", "count", "sold_out", "countries", "material",
                 "min_age", "age", "popular", "variety", "unsweetened", "real_rum", "cooking",
                 "use", "award", "reference")
         return {key: getattr(self, key) for key in keep if getattr(self, key)}
@@ -415,6 +417,8 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
     names, reference = (_names(data.get(key)) for key in ("names", "reference"))
     min_abv = _number(data.get("min_abv"))
     min_abv = min_abv if min_abv and 0 < min_abv <= 100 else None
+    max_abv = _number(data.get("max_abv"))
+    max_abv = max_abv if max_abv and (min_abv or 0) < max_abv <= 100 else None
     strength = data.get("strength") if data.get("strength") in ("high", "low") else None
     min_rating = _number(data.get("min_rating"))
     if min_rating and 10 < min_rating <= 100:  # "85 Punkte": a 100-point scale
@@ -438,7 +442,7 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
                   variety=data.get("variety") is True, min_price=min_price,
                   unsweetened=data.get("unsweetened") is True,
                   real_rum=data.get("real_rum") is True,
-                  cooking=data.get("cooking") is True,
+                  cooking=data.get("cooking") is True, max_abv=max_abv,
                   steps=_steps(data.get("steps")),
                   use=data["use"].strip()[:80] if isinstance(data.get("use"), str) else "",
                   award=data["award"].strip()[:80] if isinstance(data.get("award"), str) else "")
@@ -603,6 +607,12 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
             s += WEIGHT * (a if w.age == "old" else 1 - a)
         if w.popular:
             s += WEIGHT * _percentile(count[ref], all_counts)
+        elif w.cooking and not w.rating and not listed:
+            # Without the rating nothing held back obscure bottles: a coffee rum liqueur
+            # rated by one member came up for Rumkugeln again and again. For baking, people
+            # buy what is well known (in the supermarket), so many ratings give the edge the
+            # rating gives otherwise.
+            s += PRIOR * _percentile(count[ref], all_counts)
         return s
 
     ordered = sorted(relevance, key=score, reverse=True)

@@ -104,8 +104,11 @@ class Awards:
             else:
                 wanted = set()
         if not years:  # each category's latest year ("Best Classics" of 2026, not 2025)
-            latest: dict[str, int] = {}
+            # by its words: "Best Blended Rums" (2025) is "Best Blended Rum" (2026), and both
+            # winners came up as number one
+            latest: dict[frozenset[str], int] = {}
             for a in awards:
-                latest[a.category] = max(latest.get(a.category, 0), a.year)
-            awards = [a for a in awards if a.year == latest[a.category]]
+                key = frozenset(_words(a.category))
+                latest[key] = max(latest.get(key, 0), a.year)
+            awards = [a for a in awards if a.year == latest[frozenset(_words(a.category))]]
         return awards, bool(wanted)

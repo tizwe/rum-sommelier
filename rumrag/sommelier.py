@@ -74,7 +74,7 @@ PROMPT = PromptTemplate(
 REVIEWS = (" Back up what you say about taste with the member reviews, treat the RumX "
            "summary as an overview, and mention disagreement only where it matters for the "
            "choice, not every single dissenting voice. Reviews and posts "
-           "say roughly how many rums their author has rated: weigh experienced voices more "
+           "mark experienced and newer members: weigh experienced voices more "
            "(for beginners, beginners' impressions count too), but bring up a reviewer's "
            "experience only now and then, where it matters.")
 
@@ -348,16 +348,25 @@ class Source:
         return f"{self.age:g} {'Jahr' if self.age == 1 else 'Jahre'}".replace(".", ",")
 
 
-# How many rums a reviewer has rated, as the notes say it. The exact number ("a member with
-# 1723 ratings") tells a reader nothing and the model kept quoting it; only the rough size
-# matters. RumX reviewers are seasoned: half the reviews come from members with 564 or more.
+# How many rums a reviewer has rated, as the notes say it: only "experienced" (EXPERIENCED
+# or more) or "newer" (fewer than NOVICE), nothing in between. The exact number ("a member
+# with 1723 ratings") tells a reader nothing and the model kept quoting it. RumX reviewers
+# are seasoned: half the reviews come from members who have rated 564 rums or more.
 EXPERIENCED, NOVICE = 1000, 200
 
 
-def _experience(m: re.Match) -> str:
-    n = int(m.group(1))
-    return ("has rated " + ("over 1,000" if n >= EXPERIENCED else "fewer than 200"
-                            if n < NOVICE else "several hundred") + " rums")
+def _level(n: int) -> str:
+    return "experienced" if n >= EXPERIENCED else "newer" if n < NOVICE else ""
+
+
+def _review_level(m: re.Match) -> str:  # "(8.0/10, reviewer has rated 1723 rums, ..."
+    level = _level(int(m.group(1)))
+    return f", {level} reviewer" if level else ""
+
+
+def _post_level(m: re.Match) -> str:  # "#3 A member (has rated 334 rums): ..."
+    level = _level(int(m.group(1)))
+    return f" ({level} member)" if level else ""
 
 
 # Who wrote a review or post is left out: the answer should speak of "a member" or "an
@@ -366,7 +375,8 @@ def _experience(m: re.Match) -> str:
 _HEADS = [(re.compile(r"(?:Review by @[\w.-]+|Anonymous review) \("), "Review ("),
           (re.compile(r"^(#\d+(?: \(reply to #\d+: \".*?\"\))?) @[\w.-]+", re.M), r"\1 A member"),
           (re.compile(r"(?<![\w.])@[\w.-]*\w"), "a member"),
-          (re.compile(r"has rated (\d+) rums"), _experience)]
+          (re.compile(r", reviewer has rated (\d+) rums"), _review_level),
+          (re.compile(r" \(has rated (\d+) rums\)"), _post_level)]
 
 
 def _anonymous(text: str) -> str:
@@ -500,9 +510,9 @@ def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
                 facts.append(f"awards: {awards}")
             if splits and ref in splits:
                 high, low = splits[ref]
-                facts.append(f"experienced and newer members disagree: those who have rated "
-                             f"over 1,000 rums give it {high:.1f}/10 on average, those with "
-                             f"fewer than 200 give it {low:.1f}/10")
+                facts.append(f"experienced and newer members disagree: experienced "
+                             f"reviewers give it {high:.1f}/10 on average, newer ones "
+                             f"{low:.1f}/10")
             lines = [f"### [{ref}] {m['name']} ({m.get('country') or 'unknown origin'}): "
                      + ", ".join(facts)
                      + (" (the user's comparison, not a recommendation)" if ref in compare else "")
@@ -702,6 +712,11 @@ class Sommelier:
         if wishes.award and wishes.intent in ("about", "question") and not wishes.names:
             # "Wer hat bei den Awards bis 30 € gewonnen?" asks for rums from the award list
             wishes.intent = "recommend"
+        year = re.search(r"\b20\d\d\b", question)
+        if wishes.award and year and not re.search(r"\b20\d\d\b", wishes.award):
+            # "die Top 3 bei den RumX Awards 2025": the model dropped the year and the 2026
+            # list came back
+            wishes.award = f"{wishes.award} {year.group()}"
         if wishes.award and wishes.max_price and not self.awards.names_category(wishes.award):
             # "Was hat bei den RumX Awards unter 50 € gewonnen?" understood as "RumX Awards"
             # plus a budget: the price is the category "Best Rum up to €50"
