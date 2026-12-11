@@ -761,6 +761,10 @@ const findScroller = () => {
 };
 let scrollRaf = 0;
 let scrollTimer = 0;
+let answerTimers = [];
+const clearAnswerTimers = () => {
+  while (answerTimers.length) win.clearTimeout(answerTimers.pop());
+};
 const scrollDown = () => {
   if (scrollRaf) win.cancelAnimationFrame(scrollRaf);
   scrollRaf = win.requestAnimationFrame(() => {
@@ -771,15 +775,42 @@ const scrollDown = () => {
   if (scrollTimer) win.clearTimeout(scrollTimer);
   scrollTimer = win.setTimeout(() => {
     const scroller = findScroller();
-    if (scroller && Date.now() <= (win._rumWantScroll || 0)) {
+    if (scroller && Date.now() <= (win._rumWantScroll || 0) && doc.querySelector(".thinking")) {
       scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
     }
   }, 180);
 };
+const scrollToAnswerStart = () => {
+  const msgs = doc.querySelectorAll('[data-testid="stChatMessage"]');
+  const last = msgs[msgs.length - 1];
+  const scroller = findScroller();
+  if (!last || !scroller) return;
+  const scrollerRect = scroller.getBoundingClientRect();
+  const msgRect = last.getBoundingClientRect();
+  const topPad = 56;
+  if (msgRect.top < scrollerRect.top + topPad) {
+    const target = Math.max(0, scroller.scrollTop + (msgRect.top - scrollerRect.top) - topPad);
+    scroller.scrollTop = target;
+  }
+};
 const triggerScrollOnSend = () => {
+  clearAnswerTimers();
+  win._rumSnapAnswerUntil = 0;
   win._rumWantScroll = Date.now() + 2500;
   scrollDown();
 };
+if (win._rumUserScroll) {
+  doc.removeEventListener("wheel", win._rumUserScroll, true);
+  doc.removeEventListener("touchstart", win._rumUserScroll, true);
+}
+win._rumUserScroll = () => {
+  win._rumWantScroll = 0;
+  win._rumSnapAnswerUntil = 0;
+  clearAnswerTimers();
+};
+doc.addEventListener("wheel", win._rumUserScroll, { capture: true, passive: true });
+doc.addEventListener("touchstart", win._rumUserScroll, { capture: true, passive: true });
+
 if (win._rumSubmitKey) doc.removeEventListener("keydown", win._rumSubmitKey, true);
 win._rumSubmitKey = (ev) => {
   if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return;
@@ -797,19 +828,30 @@ doc.addEventListener("click", win._rumSubmitClick, true);
 
 if (win._rumScrollObs) win._rumScrollObs.disconnect();
 win._rumDomMsgs = doc.querySelectorAll('[data-testid="stChatMessage"]').length;
-win._rumLastHeight = (findScroller() || {}).scrollHeight || 0;
+win._rumWasThinking = Boolean(doc.querySelector(".thinking"));
 win._rumScrollObs = new MutationObserver(() => {
   const count = doc.querySelectorAll('[data-testid="stChatMessage"]').length;
-  const scroller = findScroller();
-  const h = scroller ? scroller.scrollHeight : 0;
-  if (count > (win._rumDomMsgs || 0)) {
+  const thinkingNow = Boolean(doc.querySelector(".thinking"));
+  if (thinkingNow && (!win._rumWasThinking || count > (win._rumDomMsgs || 0))) {
+    // New question sent (thinking spinner just appeared): scroll down to it.
+    clearAnswerTimers();
+    win._rumSnapAnswerUntil = 0;
     win._rumWantScroll = Math.max(win._rumWantScroll || 0, Date.now() + 1200);
     scrollDown();
-  } else if (Date.now() <= (win._rumWantScroll || 0) && h > (win._rumLastHeight || 0)) {
-    scrollDown();
+  } else if (win._rumWasThinking && !thinkingNow && count > 0) {
+    // AI answer just replaced the thinking spinner: keep the start of the answer in view
+    // instead of letting Streamlit's sticky-scroll pull past it to the very bottom.
+    win._rumWantScroll = 0;
+    win._rumSnapAnswerUntil = Date.now() + 1500;
+    clearAnswerTimers();
+    for (const ms of [60, 220, 500, 900]) {
+      answerTimers.push(win.setTimeout(scrollToAnswerStart, ms));
+    }
+  } else if (!thinkingNow && Date.now() <= (win._rumSnapAnswerUntil || 0)) {
+    win.requestAnimationFrame(scrollToAnswerStart);
   }
   win._rumDomMsgs = count;
-  win._rumLastHeight = h;
+  win._rumWasThinking = thinkingNow;
 });
 win._rumScrollObs.observe(doc.getElementById("stMain") || doc.body, {childList: true, subtree: true});
 

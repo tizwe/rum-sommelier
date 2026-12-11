@@ -9,3 +9,6 @@ db/
 REVIEW.md
 .DS_Store
 assets/logo.jpeg
+testfaelle-*.py
+forum-fragen.py
+ki-fragen.py
