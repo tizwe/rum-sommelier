@@ -32,6 +32,10 @@ def main() -> None:
     p.add_argument("--only", help="only these question numbers, e.g. 3,4,10")
     p.add_argument("--pause", type=float, help="seconds between questions (default 10 for cloud)")
     p.add_argument("--questions", help="file with your own QUESTIONS list (same format)")
+    p.add_argument("--understand", help="model for the first step, e.g. "
+                   "gemini:gemini-3.5-flash-lite, or 'same' (default: UNDERSTAND_LLM from .env)")
+    p.add_argument("--bare", action="store_true", help="ask the model alone, without database "
+                   "and prompt, to compare the same model with and without RAG")
     args = ap.parse_args()
 
     if args.cmd == "scrape":
@@ -49,7 +53,8 @@ def main() -> None:
     elif args.cmd == "probe":
         from .probe import probe
         only = [int(n) for n in args.only.split(",")] if args.only else None
-        probe(args.provider, args.model, only, args.pause, args.questions)
+        probe(args.provider, args.model, only, args.pause, args.questions, args.understand,
+              args.bare)
     else:
         from .sommelier import Sommelier
         sommelier = Sommelier()

@@ -26,11 +26,16 @@ from llama_index.core import PromptTemplate
 UNDERSTAND = PromptTemplate(
     "You prepare a search in a database of English rum reviews for a rum sommelier.\n"
     "Conversation so far:\n{history}\n"
+    "Wishes behind the last answer: {previous}\n"
     "New message: {question}\n\n"
+    "If the new message continues the request behind the last answer (a follow-up like "
+    "\"und sonst?\", \"zu teuer\", \"und etwas stärker?\", \"ohne Zucker?\"), start from "
+    "those wishes: keep every field the new message does not change and change only what "
+    "it changes or adds. If it starts a new request, ignore them.\n\n"
     "Reply with one JSON object only, no other text:\n"
     '{"intent": "recommend", "language": "German", "query": "...", "names": [], '
     '"reference": [], "rums": [], '
-    '"max_price": null, "min_price": null, "price": null, "rating": null, "min_rating": null, "min_abv": null, '
+    '"max_price": null, "min_price": null, "around_price": null, "price": null, "rating": null, "min_rating": null, "min_abv": null, '
     '"strength": null, "count": null, "sold_out": false, "countries": [], "material": null, '
     '"min_age": null, "age": null, "popular": false, "forum": false, "variety": false, "steps": {}, "unsweetened": false, "real_rum": false, "cooking": false, "use": "", "award": ""}\n'
     "- intent: \"recommend\" if they want rum suggestions; \"about\" if they ask about "
@@ -60,13 +65,16 @@ UNDERSTAND = PromptTemplate(
     "- names: the names of particular rums the new message asks about or wants compared or "
     "recommended, as written (\"Smith & Cross\", \"Hampden 8\"); else [].\n"
     "- reference: rums named only as a point of comparison, which they do not want "
-    "recommended (\"something like Zacapa 23\", \"I don't like Don Papa\"); else [].\n"
+    "recommended (\"something like Zacapa 23\", \"I don't like Don Papa\"), and rums they or "
+    "the person it is for already drink (\"er trinkt gern Zacapa\"); else [].\n"
     "- rums: the ids (like RX123) of rums from the conversation that the new message is "
     "about, e.g. for \"tell me more about the second one\"; else [].\n"
     "- max_price: the budget in euros if a number is named (\"unter 40 €\" -> 40), else "
     "null.\n"
     "- min_price: a lower price limit in euros if a number is named (\"über 50 €\", \"ab "
     "100 €\" -> 50, 100), else null.\n"
+    "- around_price: a price they aim at rather than a limit (\"um die 40 €\", \"ca. 50 "
+    "€\", \"so 30 Euro\" -> 40, 50, 30); then max_price and min_price stay null. Else null.\n"
     "- price: \"low\" if they want something cheap or good value, or a rum for mixing "
     "(cocktails, cola) or for baking and cooking (Rumkugeln, Rumtopf), where an expensive "
     "bottle would be wasted; \"high\" only if they "
@@ -143,6 +151,7 @@ POOR = 0.4      # minus this for the first rating point below POOR_BELOW, less f
 POOR_BELOW = 0.25  # ... the rating quantile of all rums where that starts (the bottom quarter)
 # A step relative to the rums suggested last ("zu teuer", "noch stärker", "jünger") moves
 # these limits; the soft wish of the same kind is then replaced by the step (see follow).
+AROUND = 0.2  # "um die 40 €" -> 32 to 48 €
 LIMITS = {"price": ("min_price", "max_price", "price"), "alcohol": ("min_abv", "max_abv", "strength"),
           "age": ("min_age", "max_age", "age"), "rating": ("min_rating", "max_rating", "rating")}
 UNIT = {"alcohol": 0.1, "age": 1.0, "rating": 0.1}  # the smallest step; prices step by 3-5 %
@@ -186,6 +195,17 @@ class Wishes:
     use: str = ""                 # what it is for ("baking rum balls"): searched on its own
     award: str = ""               # "any" or a RumX award category (see awards.py)
     understood: bool = True       # False if the model's reply was no JSON (search as asked)
+
+    def carry(self) -> dict:
+        """The wishes to hand to the next message (UNDERSTAND's "Wishes behind the last
+        answer"), in UNDERSTAND's own fields, only those that are set. Each message used to be
+        understood from the chat text alone, so a budget the code had worked out ("zu teuer"
+        -> up to 22 €) was gone with the next follow-up ("und etwas stärker?" -> 400 €)."""
+        keep = ("intent", "query", "max_price", "min_price", "price", "rating", "min_rating",
+                "min_abv", "strength", "count", "sold_out", "countries", "material",
+                "min_age", "age", "popular", "variety", "unsweetened", "real_rum", "cooking",
+                "use", "award", "reference")
+        return {key: getattr(self, key) for key in keep if getattr(self, key)}
 
     def follow(self, earlier: list[dict[str, float]]) -> None:
         """Steps like "zu teuer", "etwas mehr", "noch stärker" or "jünger" are relative to the
@@ -381,6 +401,10 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
     min_price = min_price if min_price and 0 < min_price < 100_000 else None
     if min_price and max_price and min_price >= max_price:  # contradictory: keep the budget
         min_price = None
+    around = _number(data.get("around_price"))
+    if around and 0 < around < 100_000 and not (min_price or max_price):
+        # "um die 40 €" became "up to 40 €" and brought 23-33 € rums: a target is a range
+        min_price, max_price = round(around * (1 - AROUND), 2), round(around * (1 + AROUND), 2)
     price = data.get("price") if data.get("price") in ("low", "high") else None
     if min_price and price == "high":  # "special, over 80 €": the limit says it, no rarities
         price = None

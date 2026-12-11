@@ -60,12 +60,39 @@ class Awards:
 
     def find(self, wish: str) -> tuple[dict[str, int], bool]:
         """The rums a wish like "For Every Budget: up to €30" or "any" refers to, with their
-        best place (1 = winner), and whether it named a category. A named year counts,
-        otherwise each category's latest year. Words decide: "up to €30" fits "For Every
-        Budget: up to €30" (up, 30) better than "Best Rum up to €50" (up)."""
+        best place (1 = winner), and whether it named a category."""
+        awards, named = self._match(wish)
+        places: dict[str, int] = {}
+        for a in awards:
+            places[a.ref] = min(places.get(a.ref, PLACES), a.place)
+        return places, named
+
+    def price_limit(self, wish: str) -> float | None:
+        """The price in the name of the category a wish names ("Best Rum up to €50" -> 50),
+        if it names one. That price belongs to the category: the winners were judged at the
+        prices of the award year, and today the gold winner costs 58 €."""
+        awards, named = self._match(wish)
+        limits = {float(m) for a in awards for m in re.findall(r"€\s?(\d+)", a.category)}
+        return limits.pop() if named and len(limits) == 1 else None
+
+    def names_category(self, wish: str) -> bool:
+        """Whether a wish names a category ("Best Rum up to €50"), not just "any" award."""
+        return self._match(wish)[1]
+
+    def category_for(self, price: float) -> str | None:
+        """The category for rums up to this price ("Best Rum up to €50" for 50), if exactly
+        one is."""
+        names = {a.category for a in self.awards
+                 if any(float(m) == price for m in re.findall(r"up to €\s?(\d+)", a.category))}
+        return names.pop() if len(names) == 1 else None
+
+    def _match(self, wish: str) -> tuple[list[Award], bool]:
+        """The award entries a wish refers to, and whether it named a category. A named year
+        counts, otherwise each category's latest year. Words decide: "up to €30" fits "For
+        Every Budget: up to €30" (up, 30) better than "Best Rum up to €50" (up)."""
         wish = wish.strip()
         if not wish or not self.awards:
-            return {}, False
+            return [], False
         years = {int(y) for y in re.findall(r"\b(20\d\d)\b", wish)}
         awards = [a for a in self.awards if not years or a.year in years] or self.awards
         wanted = _words(re.sub(r"\b20\d\d\b", " ", wish)) - {"any"}
@@ -81,7 +108,4 @@ class Awards:
             for a in awards:
                 latest[a.category] = max(latest.get(a.category, 0), a.year)
             awards = [a for a in awards if a.year == latest[a.category]]
-        places: dict[str, int] = {}
-        for a in awards:
-            places[a.ref] = min(places.get(a.ref, PLACES), a.place)
-        return places, bool(wanted)
+        return awards, bool(wanted)

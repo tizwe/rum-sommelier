@@ -39,6 +39,11 @@ MODEL_CHOICES = {
 }
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")
 LLM_MODEL = os.getenv("LLM_MODEL") or PROVIDERS.get(LLM_PROVIDER)
+# Optional: another model for the first step, which only turns the message into search
+# wishes (a short JSON), e.g. "gemini:gemini-3.5-flash-lite" (free) while Haiku writes the
+# answers. Empty: the answer's model does both.
+UNDERSTAND_LLM = (tuple(os.getenv("UNDERSTAND_LLM", "").split(":", 1))
+                  if ":" in os.getenv("UNDERSTAND_LLM", "") else None)
 OLLAMA_CONTEXT = int(os.getenv("OLLAMA_CONTEXT", "16384"))  # tokens; our prompts are ~7k
 # Qwen 3.5 "thinks" before answering by default: better on hard puzzles, but much slower on a
 # laptop, and summarising retrieved excerpts needs no long reasoning. true / false / empty

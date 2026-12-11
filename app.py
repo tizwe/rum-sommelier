@@ -686,7 +686,8 @@ if not _warmup_state()["ready"]:
     splash.empty()
 
 
-# The conversation: {"role": "user" | "assistant", "content": str, "sources": [...]}.
+# The conversation: {"role": "user" | "assistant", "content": str, "sources": [...],
+# "wishes": {...} (what the sommelier understood, handed to the next question)}.
 # A question that failed ("failed") and the error shown for it ("error") stay visible but are
 # left out of the history the sommelier gets.
 if "messages" not in st.session_state:
@@ -1080,6 +1081,10 @@ if question:
     examples.empty()
     history = [(m["role"], m["content"]) for m in st.session_state.messages
                if not (m.get("failed") or m.get("error"))]
+    # the wishes behind the last answer, so "zu teuer" or "und stärker?" keeps the rest
+    previous = next((m.get("wishes") for m in reversed(st.session_state.messages)
+                     if m["role"] == "assistant" and not m.get("error")), None)
+    understood: dict = {}  # filled by ask with this question's wishes
     st.session_state.messages.append({"role": "user", "content": question})
     st.chat_message("user").markdown(question)
     with st.chat_message("assistant", avatar=str(LOGO_PATH)):
@@ -1090,6 +1095,16 @@ if question:
         chain = [(provider, model)] + [(provider, m) for m in options if m != model][:1]
         if hosted and FALLBACK and FALLBACK[0] != provider and os.getenv(KEY_ENV[FALLBACK[0]]):
             chain.append(FALLBACK)
+        # The first step (message -> search wishes, a short JSON) may run on a free small model
+        # (UNDERSTAND_LLM), on the owner's keys only. Each try is (answer model, understanding
+        # model or None = the same); if the understanding model is the busy one, the answer's
+        # model does both.
+        understand = (config.UNDERSTAND_LLM if hosted and config.UNDERSTAND_LLM
+                      and os.getenv(KEY_ENV.get(config.UNDERSTAND_LLM[0], "")) else None)
+        tries = [(answer_model, understand if i == 0 else None)
+                 for i, answer_model in enumerate(chain)]
+        if understand and understand != chain[0]:
+            tries.insert(1, (chain[0], None))
         phrases = random.sample(THINKING, len(THINKING))
         thinking = st.empty()
         _show_thinking(thinking, phrases[0])
@@ -1098,17 +1113,20 @@ if question:
             if hosted and count_question() > DAILY_LIMIT:
                 raise LimitReached()
             client = sommelier()
-            for i, (prov, current) in enumerate(chain):
+            for i, ((prov, current), first) in enumerate(tries):
                 try:
                     llm = make_llm(prov, current, api_key)
+                    understand_llm = make_llm(*first) if first else None
                     answer, sources = _run_with_ticker(
-                        lambda: client.ask(question, history=history, llm=llm),
+                        lambda: client.ask(question, history=history, llm=llm,
+                                           previous=previous, understood=understood,
+                                           understand_llm=understand_llm),
                         thinking, phrases)
                     break
                 except Exception as e:
-                    if not (is_busy(e) and i + 1 < len(chain)):
+                    if not (is_busy(e) and i + 1 < len(tries)):
                         raise
-                    _show_thinking(thinking, f"{current} ist überlastet, frage {chain[i + 1][1]} ...")
+                    _show_thinking(thinking, f"Ein Modell ist überlastet, frage {tries[i + 1][0][1]} ...")
         except Exception as e:  # e.g. Ollama not running, wrong key, unknown model name
             thinking.empty()
             if not isinstance(e, LimitReached):
@@ -1131,7 +1149,8 @@ if question:
         else:
             thinking.empty()
             note = (f"{model} war überlastet, geantwortet hat {LABELS[prov]} ({current})."
-                    if i else None)
+                    if (prov, current) != (provider, model) else None)
             st.session_state.messages.append({"role": "assistant", "content": answer,
-                                              "sources": sources, "note": note})
+                                              "sources": sources, "note": note,
+                                              "wishes": dict(understood)})
     st.rerun()  # show the new messages from the history (and enable "Neuer Chat")

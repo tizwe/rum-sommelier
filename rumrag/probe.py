@@ -4,6 +4,7 @@ The file is meant for reading through, to find weak spots in the prompt and the 
 
     python -m rumrag probe --provider gemini --model gemini-3.5-flash-lite
     python -m rumrag probe --questions my-questions.py   # your own list, same format
+    python -m rumrag probe --bare ...   # the same questions to the model alone, to compare
 
 Results go to data/probe/ (git-ignored, because they quote reviews).
 """
@@ -95,17 +96,38 @@ def _sources(sources) -> str:
 WAITS = (30, 60, 120)  # seconds before each new try when the model is busy
 
 
-def _ask(sommelier: Sommelier, question: str, history: list, llm):
-    """Ask, and if the model is only busy (overloaded, rate limit), wait and try again: that
-    says nothing about the question, so skipping it would leave a gap in the results."""
+def _retry(call):
+    """call(), and if the model is only busy (overloaded, rate limit), wait and try again:
+    that says nothing about the question, so skipping it would leave a gap in the results."""
     for wait in (*WAITS, None):
         try:
-            return sommelier.ask(question, history=history, llm=llm)
+            return call()
         except Exception as e:
             if wait is None or not is_busy(e):
                 raise
             print(f"   model busy, trying again in {wait} s")
             time.sleep(wait)
+
+
+def _ask(sommelier: Sommelier, question: str, history: list, llm, wishes: dict,
+         understand_llm=None):
+    """wishes: those behind the last answer; replaced by this message's (like the app does)."""
+    understood: dict = {}
+    reply = _retry(lambda: sommelier.ask(question, history=history, llm=llm, previous=wishes,
+                                         understood=understood, understand_llm=understand_llm))
+    wishes.clear()
+    wishes.update(understood)
+    return reply
+
+
+def _ask_bare(question: str, history: list, llm) -> str:
+    """The model alone: the conversation so far and the question, as a user would type them
+    into a plain chat. No system prompt, no database, no search, so that next to a normal
+    run with the same model only the RAG differs."""
+    from llama_index.core.llms import ChatMessage
+    messages = [ChatMessage(role=role, content=text) for role, text in history]
+    messages.append(ChatMessage(role="user", content=question))
+    return _retry(lambda: llm.chat(messages).message.content or "").strip()
 
 
 def load_questions(path: str) -> list:
@@ -122,16 +144,28 @@ def load_questions(path: str) -> list:
 
 
 def probe(provider: str | None = None, model: str | None = None, only: list[int] | None = None,
-          pause: float | None = None, questions_file: str | None = None) -> Path:
+          pause: float | None = None, questions_file: str | None = None,
+          understand: str | None = None, bare: bool = False) -> Path:
+    """understand: "provider:model" for the first step (message -> wishes), "same" for the
+    answer's model; default UNDERSTAND_LLM from .env, like the app.
+    bare: ask the model alone (see _ask_bare); needs no database."""
     cases = load_questions(questions_file) if questions_file else QUESTIONS
     provider = provider or config.LLM_PROVIDER
     llm = make_llm(provider, model)
     model_name = getattr(llm, "model", model or "?")
+    pair = (None if understand == "same" else tuple(understand.split(":", 1))
+            if understand and ":" in understand else config.UNDERSTAND_LLM)
+    understand_llm = make_llm(*pair) if pair and not bare else None
+    if understand_llm:
+        model_name += f" · Verstehen: {getattr(understand_llm, 'model', pair[1])}"
+    if bare:
+        model_name += " · ohne RAG (kein Systemprompt, keine Datenbank)"
     # free cloud tiers allow only a few requests per minute; every question needs two
     pause = pause if pause is not None else (0 if provider == "ollama" else 10)
-    sommelier = Sommelier()
+    sommelier = None if bare else Sommelier()
 
-    name = f"-{Path(questions_file).stem}" if questions_file else ""
+    name = ("-ohne-rag" if bare else "") + (f"-{Path(questions_file).stem}" if questions_file
+                                            else "")
     out = Path("data/probe") / f"probe-{datetime.now():%Y%m%d-%H%M}-{provider}{name}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     picked = [(i, q, check) for i, (q, check) in enumerate(cases, 1) if not only or i in only]
@@ -142,6 +176,7 @@ def probe(provider: str | None = None, model: str | None = None, only: list[int]
             questions = [questions] if isinstance(questions, str) else questions
             f.write(f"## {i}. {' → '.join(questions)}\n\n*Prüfen:* {check}\n\n")
             history: list[tuple[str, str]] = []
+            wishes: dict = {}
             for question in questions:
                 if asked and pause:
                     time.sleep(pause)
@@ -151,12 +186,21 @@ def probe(provider: str | None = None, model: str | None = None, only: list[int]
                     f.write(f"### {question}\n\n")
                 start = time.time()
                 try:
-                    answer, sources = _ask(sommelier, question, history, llm)
+                    if bare:
+                        answer = _ask_bare(question, history, llm)
+                    else:
+                        answer, sources = _ask(sommelier, question, history, llm, wishes,
+                                               understand_llm)
                 except Exception as e:  # keep going, the error itself is a finding
                     f.write(f"**Fehler:** {e}\n\n")
                     f.flush()
                     break
                 history += [("user", question), ("assistant", answer)]
+                if bare:
+                    f.write(f"*Ohne RAG* ({time.time() - start:.0f} s)\n\n"
+                            f"**Antwort:**\n\n{answer}\n\n")
+                    f.flush()
+                    continue
                 w = sommelier.last_wishes
                 f.write(f"*Absicht:* {w.intent}{f' {w.names}' if w.names else ''}"
                         f"{f' {w.rums}' if w.rums else ''}"
