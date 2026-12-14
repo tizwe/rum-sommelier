@@ -24,7 +24,7 @@ from llama_index.core.schema import NodeWithScore
 from llama_index.core.vector_stores import FilterOperator, MetadataFilter, MetadataFilters
 
 from .awards import PLACES, WINNERS, Awards
-from .names import NameIndex
+from .names import NameIndex, words
 from . import config
 from .setup import engine, load_index, make_llm
 from .wishes import (ANCHOR, LIMITS, STEP_UP, UNDERSTAND, Population, Wishes, format_history,
@@ -529,6 +529,12 @@ def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
 
 # RumX has the same pages in German under /de/ with the same slug. The scrape used the
 # English sitemap, so links follow the language of the conversation here.
+def _named_in(name: str, asked: set[str]) -> bool:
+    """True if at least half the words of this rum name are in the message."""
+    name_words = set(words(name))
+    return bool(name_words) and len(name_words & asked) >= len(name_words) / 2
+
+
 def _plain(text: str) -> str:
     """Lower case, words only: to find a quote in a message whatever the quotes and spaces."""
     return " ".join(re.findall(r"\w+", text.lower()))
@@ -655,6 +661,18 @@ class Sommelier:
         if wishes.dislike and _plain(wishes.dislike) not in said:
             log.info("dislike %r is not in the user's words, ignored", wishes.dislike)
             wishes.dislike = ""
+        # A comparison rum carried over from the last request ("Alternativen?" after Don Papa)
+        # stays only while the new message names none of its own. Otherwise "minzig wie der
+        # T.D.L Planteray Trinidad, aber zu teuer" after Don Papa kept Don Papa: its price set
+        # the budget and its character steered the search.
+        asked = set(words(question))
+        named_now = [name for name in wishes.reference if _named_in(name, asked)]
+        if named_now and named_now != wishes.reference:
+            log.info("reference %r from earlier dropped", [
+                name for name in wishes.reference if name not in named_now])
+            wishes.reference = named_now
+            if wishes.dislike and _plain(wishes.dislike) not in _plain(question):
+                wishes.dislike = ""
         # A number named now wins over a step of the same kind: "pur, aber unter 28 €"
         # after a 13 € rum means up to 28 €, not "cheaper than 13 €".
         for what, keys in LIMITS.items():

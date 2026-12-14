@@ -149,6 +149,11 @@ UNDERSTAND = PromptTemplate(
 )
 
 INTENTS = ("recommend", "about", "question", "off_topic")
+# "zu teuer": the new limit as a share of the cheapest earlier rum, by how many rums there were.
+# After one rum the user has only seen that price, so "too dear" means clearly cheaper; after
+# three, the cheapest of them was already a cheaper option, so a little below it is enough.
+CHEAPER = {1: 0.75, 2: 0.85}
+CHEAPER_MANY = 0.9
 STEP_UP = 1.25  # up to 25 % over budget a rum can still come as the "a bit more" option
 # Without a word about price, an alternative to a rum stays in its price range: at most this
 # much dearer (see Sommelier._understand).
@@ -243,8 +248,9 @@ class Wishes:
                 continue
             low_key, high_key, soft = LIMITS[what]
             low, high = min(values), max(values)
-            if what == "price":  # a little below the cheapest / above the dearest
-                below, above, eps = round(low * 0.97, 2), round(high * 1.05, 2), 0.01
+            if what == "price":  # below the cheapest (see CHEAPER) / a little above the dearest
+                share = CHEAPER.get(len(values), CHEAPER_MANY)
+                below, above, eps = round(low * share, 2), round(high * 1.05, 2), 0.01
             else:
                 eps = UNIT[what]
                 below, above = round(low - eps, 1), round(high + eps, 1)
