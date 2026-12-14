@@ -20,7 +20,11 @@ AWARD = re.compile(r"RumX Community Award (\d{4}) - (.+?) \((Top \d+|Gold|Winner
 MEDALS = {"Gold": 1, "Winner": 1, "Silver": 2, "Bronze": 3}  # places 1-3 are named so
 # words that do not tell the categories apart ("Best Rum from Jamaica" is about "jamaica")
 GENERIC = {"rumx", "community", "award", "awards", "the", "a", "of", "rum", "rums", "best",
-           "for", "every", "budget", "to", "from", "and", "eur"}
+           "for", "every", "budget", "to", "from", "and", "eur",
+           # "Best Spirit Drinks" (2025) was renamed "Best Rum-Based Spirit" (2026)
+           "drink", "drinks", "based"}
+# The award wish for "which rum won the most" ("abgeräumt"): all lists, counted (see tally)
+WINNERS = "winners"
 PLACES = 10  # each category lists places 1 to 10
 
 
@@ -67,6 +71,15 @@ class Awards:
             places[a.ref] = min(places.get(a.ref, PLACES), a.place)
         return places, named
 
+    def tally(self, wish: str) -> dict[str, float]:
+        """For "which rum won the most": every place a rum got on the lists the wish refers
+        to, added up (a win counts 1, 10th place 0.1). The best place alone made a rum with
+        one win and three lower places look like one with four wins."""
+        score: dict[str, float] = {}
+        for a in self._match(wish)[0]:
+            score[a.ref] = score.get(a.ref, 0.0) + (PLACES + 1 - a.place) / PLACES
+        return score
+
     def price_limit(self, wish: str) -> float | None:
         """The price in the name of the category a wish names ("Best Rum up to €50" -> 50),
         if it names one. That price belongs to the category: the winners were judged at the
@@ -82,7 +95,7 @@ class Awards:
     def missing(self, wish: str) -> bool:
         """A category was meant, but there is none by that name (that year): "Rum of the
         Year 2025" (the category started in 2026)."""
-        words = _words(re.sub(r"\b20\d\d\b", " ", wish)) - {"any"}
+        words = _words(re.sub(r"\b20\d\d\b", " ", wish)) - {"any", "winner"}
         return bool(words) and not self._match(wish)[1]
 
     def category_for(self, price: float) -> str | None:
@@ -101,7 +114,7 @@ class Awards:
             return [], False
         years = {int(y) for y in re.findall(r"\b(20\d\d)\b", wish)}
         awards = [a for a in self.awards if not years or a.year in years] or self.awards
-        wanted = _words(re.sub(r"\b20\d\d\b", " ", wish)) - {"any"}
+        wanted = _words(re.sub(r"\b20\d\d\b", " ", wish)) - {"any", "winner"}
         if wanted:
             score = {c: len(wanted & _words(c)) / len(wanted) for c in {a.category for a in awards}}
             best = max(score.values())

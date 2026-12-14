@@ -125,10 +125,11 @@ UNDERSTAND = PromptTemplate(
     "(\"für Rumkugeln\" -> \"baking rum balls\", \"für einen Mai Tai\" -> \"Mai Tai "
     "cocktail\", \"zur Zigarre\" -> \"with a cigar\"), else \"\".\n"
     "- award: \"any\" if they ask for rums that won a RumX Community Award (\"ausgezeichnet\", "
-    "\"prämiert\"); the award category in English as RumX names it if they mean one, with "
+    "\"prämiert\"); \"winners\" if they ask which rum won the most (\"hat abgeräumt\", \"die "
+    "meisten Preise\"); the award category in English as RumX names it if they mean one, with "
     "the year if they name one (\"For Every Budget: up to €30\", \"Best Rum up to €50\", "
     "\"Best Rum from Jamaica\", \"Rum of the Year\", \"Best Single Cask\", \"Best White "
-    "Rum\", \"Best Classics\", \"Most Rated\"); else \"\".\n"
+    "Rum\", \"Best Classics\", \"Best Rum-Based Spirit\", \"Most Rated\"); else \"\".\n"
     "- cooking: true if the rum is for baking or cooking (Rumkugeln, Rumtopf, Kuchen, "
     "Flambieren), else false.\n"
     "- variety: true if the rums should differ from each other (a tasting flight, a "
@@ -140,6 +141,9 @@ UNDERSTAND = PromptTemplate(
 
 INTENTS = ("recommend", "about", "question", "off_topic")
 STEP_UP = 1.25  # up to 25 % over budget a rum can still come as the "a bit more" option
+# Without a word about price, an alternative to a rum stays in its price range: at most this
+# much dearer (see Sommelier._understand).
+ANCHOR = 1.5
 WEIGHT = 1.0    # a stated wish counts as much as how well the texts match the question
 PRIOR = 0.3     # without a word about rating, better rated rums still get a small edge
 CHEAP = 0.25    # "günstig" without a number: the cheapest quarter of all rums
@@ -197,6 +201,7 @@ class Wishes:
     use: str = ""                 # what it is for ("baking rum balls"): searched on its own
     award: str = ""               # "any" or a RumX award category (see awards.py)
     award_missing: bool = False   # that category does not exist (that year): set by the code
+    anchored: bool = False        # max_price comes from the rums talked about, not the user
     understood: bool = True       # False if the model's reply was no JSON (search as asked)
 
     def carry(self) -> dict:
@@ -208,7 +213,10 @@ class Wishes:
                 "min_abv", "max_abv", "strength", "count", "sold_out", "countries", "material",
                 "min_age", "age", "popular", "variety", "unsweetened", "real_rum", "cooking",
                 "use", "award", "reference")
-        return {key: getattr(self, key) for key in keep if getattr(self, key)}
+        carried = {key: getattr(self, key) for key in keep if getattr(self, key)}
+        if self.anchored:  # not a budget the user named
+            carried.pop("max_price", None)
+        return carried
 
     def follow(self, earlier: list[dict[str, float]]) -> None:
         """Steps like "zu teuer", "etwas mehr", "noch stärker" or "jünger" are relative to the
@@ -261,7 +269,10 @@ class Wishes:
         if self.intent != "recommend":
             return "Not relevant for this message."
         parts = []
-        if self.max_price:
+        if self.max_price and self.anchored:
+            parts.append(f"no budget named, so in the price range of the rums talked about "
+                         f"(up to {self.max_price:g} €)")
+        elif self.max_price:
             parts.append(f"budget up to {self.max_price:g} €")
         if self.min_price:
             parts.append(f"costs at least {self.min_price:g} €")
@@ -301,6 +312,11 @@ class Wishes:
             parts.append(f"asks about the RumX Community Award \"{self.award}\", which does "
                          "not exist: say so first, then name what these rums did win (in the "
                          "headings)")
+        elif self.award.split()[:1] == ["winners"]:
+            year = self.award.split()[1:]
+            parts.append("asks which rums won the most RumX Community Awards"
+                         + (f" in {year[0]}" if year else "") + " (all their awards are in "
+                         "the headings; the first won the most)")
         elif self.award:
             parts.append("wants rums with a RumX Community Award" if self.award == "any" else
                          f"asks about the RumX Community Award \"{self.award}\" (the places "
@@ -677,7 +693,7 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
         # after "too expensive": it offered the very price the user had just turned down.
         if w.steps.get("price"):  # "zu teuer", "etwas mehr": in price order, see below
             picked.sort(key=lambda r: price[r] or float("inf"))
-        if not within or w.steps.get("price") in ("less", "between"):
+        if not within or w.steps.get("price") in ("less", "between") or w.anchored:
             return picked, None
         return picked, next((r for r in above if r not in picked), None)
     picked = best(ordered)

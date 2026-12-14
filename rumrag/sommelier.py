@@ -23,11 +23,11 @@ from llama_index.core.llms import LLM
 from llama_index.core.schema import NodeWithScore
 from llama_index.core.vector_stores import FilterOperator, MetadataFilter, MetadataFilters
 
-from .awards import PLACES, Awards
+from .awards import PLACES, WINNERS, Awards
 from .names import NameIndex
 from . import config
 from .setup import engine, load_index, make_llm
-from .wishes import (LIMITS, STEP_UP, UNDERSTAND, Population, Wishes, format_history,
+from .wishes import (ANCHOR, LIMITS, STEP_UP, UNDERSTAND, Population, Wishes, format_history,
                      looks_german, parse_wishes, rank)
 
 log = logging.getLogger("rum-sommelier")
@@ -653,9 +653,25 @@ class Sommelier:
         # "zu teuer", "etwas mehr", "noch stärker": relative to the rums suggested last
         last = next((text for role, text in reversed(history or [])
                      if role == "assistant" and re.search(r"\bRX\d+\b", text)), "")
-        wishes.follow([self.population.facts[ref]
-                       for ref in dict.fromkeys(re.findall(r"\bRX\d+\b", last))
-                       if ref in self.population.facts])
+        last_refs = [ref for ref in dict.fromkeys(re.findall(r"\bRX\d+\b", last))
+                     if ref in self.population.facts]
+        wishes.follow([self.population.facts[ref] for ref in last_refs])
+        # No word about price: "stattdessen" after a 31 € Don Papa brought a 79 € rum, and
+        # "something like Zacapa 23" cask strength bottles near 100 €. An alternative stays
+        # in the price range of the rum it replaces: the rums named as a comparison, or
+        # those the last answer was about (not after recommendations: "und sonst?" there
+        # keeps whatever price wishes it had).
+        if wishes.intent == "recommend" and not (
+                wishes.max_price or wishes.min_price or wishes.price or wishes.award
+                or wishes.steps.get("price")):
+            anchors = [refs[0] for refs in (self.names.find(name, 1) for name in wishes.reference)
+                       if refs]
+            if not anchors and (previous or {}).get("intent") == "about":
+                anchors = last_refs
+            prices = [self.population.facts[ref]["price"] for ref in anchors
+                      if self.population.facts.get(ref, {}).get("price")]
+            if prices:
+                wishes.max_price, wishes.anchored = round(max(prices) * ANCHOR, 2), True
         return wishes
 
     def _candidates(self, query: QueryBundle, filters: list[MetadataFilter],
@@ -961,8 +977,12 @@ class Sommelier:
         # "ausgezeichnet", "Platz 3 bei den Awards bis 30 €": only the rums on the award lists
         # (see awards.py); a named category is a ranked list, so its order is the relevance
         places, category = self.awards.find(wishes.award) if wishes.award else ({}, False)
+        # "Welcher Rum hat abgeräumt?": the most and best places on all lists count, and like
+        # a named list it is about the winners, also those sold out by now
+        tally = self.awards.tally(wishes.award) if wishes.award.split()[:1] == [WINNERS] else {}
+        ranked = category or bool(tally)
         if places:
-            if category and not (wishes.max_price or wishes.min_price or wishes.price):
+            if ranked and not (wishes.max_price or wishes.min_price or wishes.price):
                 # "Who won?" means the winners, also those sold out by now
                 rum_filters = [f for f in rum_filters
                                if not (f.key == "price_eur" and f.operator == FilterOperator.GT)]
@@ -1073,13 +1093,15 @@ class Sommelier:
                         _eq("part", "profile")], 3 * len(missing), "default"):
                     meta.setdefault(hit.node.metadata["ref"], hit.node.metadata)
             place_fit = {ref: (PLACES + 1 - p) / PLACES for ref, p in places.items() if ref in meta}
-            if category:  # the list's order decides, then the other wishes
+            if tally:
+                place_fit = {ref: tally[ref] for ref in place_fit}
+            if ranked:  # the list's order decides, then the other wishes
                 relevance = {ref: place_fit[ref] for ref in place_fit if ref not in avoid}
             else:  # any award: a better place counts like a wish
                 for ref, fit_ in place_fit.items():
                     fits[ref] = fits.get(ref, 0.0) + fit_
         picked, step_up = rank(relevance, meta, wishes, n_rums, self.population, fits,
-                               listed=bool(places) and category)
+                               listed=bool(places) and ranked)
         # "More like this": for "Rumkugeln" only Stroh 80 is talked about in connection with
         # baking, so the other picks matched the question only weakly and the answer left
         # them out. Their places go to the rums most similar in character to the best
