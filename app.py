@@ -894,8 +894,8 @@ win._rumEE = (ev) => {
     inner.style.transformOrigin = "center bottom";
     inner.style.transform = "scale(" + ((room - 48) / inner.offsetWidth).toFixed(3) + ")";
   } else if (tooWide) {
-    // Overflow! Gentle shake on #stMain (not body, so position:fixed never jumps),
-    // pre-rendered GPU-friendly particle sprites with delta-time physics, and modal card.
+    // Too wide: shake #stMain (not body, so fixed elements stay put), then particles
+    // and the card.
     inner.querySelectorAll(".ee-active").forEach(el => el.classList.remove("ee-active"));
     const main = doc.getElementById("stMain");
     if (main) {
@@ -933,7 +933,7 @@ win._rumEE = (ev) => {
     doc.body.appendChild(backdrop);
     win.requestAnimationFrame(() => backdrop.classList.add("ee-show"));
 
-    // Pre-render emoji sprites once so each frame only does fast drawImage blits
+    // Emojis are drawn once as sprites; each frame only copies them
     const ctx = canvas.getContext("2d");
     ctx.scale(dpr, dpr);
     const icons = ["🥃", "🏴‍☠️", "🌴", "✨", "🪙", "⚓"];

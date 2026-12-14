@@ -1,9 +1,10 @@
 """Finding rums by name: "Smith & Cross", "Hampden 8", "Chairman's Reserve 2009".
 
 The search finds rums by the meaning and the words of their texts, which is what a wish like
-"funky rum for a Mai Tai" needs. A name is different: "Smith & Cross or Wray & Nephew?" found
-Jamaican overproofs in general but not Smith & Cross itself, and a named rum that is sold out
-was filtered away. So rums that the user names are looked up by the words of their names.
+"funky rum for a Mai Tai" needs. A name is different: "Smith & Cross or Wray & Nephew?" finds
+Jamaican overproofs in general but not necessarily Smith & Cross itself, and a named rum that
+is sold out would be filtered away. So rums that the user names are looked up by the words of
+their names.
 
 Every word counts by how rare it is among all ~10,000 names (IDF): "Smith" or "Xaymaca" say a
 lot, "Rum", "Old" or "12" little. Many bottlings share a name (there are 67 "Don Papa"), and

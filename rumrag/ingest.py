@@ -170,9 +170,9 @@ def room(doc: Document) -> int:
 def pack(items: list[tuple[str, str]], budget: int, sep: str = "\n\n") -> list[str]:
     """Whole reviews (or forum posts) into chunks of at most `budget` tokens.
 
-    Cutting the joined reviews at fixed sizes made three of four chunks start in the middle
-    of a review: the head with author, rating and experience stayed in the chunk before, so
-    the LLM saw opinions without knowing whose. Here every chunk starts with a head, and a
+    Cut at fixed sizes, three of four chunks would start in the middle of a review: the
+    head with author, rating and experience stays in the chunk before, so the LLM sees
+    opinions without knowing whose. Here every chunk starts with a head, and a
     review too long for one chunk is split with its head repeated in each part.
     items: (head, text) pairs; an empty head means the text stands alone."""
     tokens = get_tokenizer()
@@ -253,9 +253,9 @@ def ingest() -> None:
 
 def backfill() -> None:
     """Add the numbers (alcohol content, age, number of ratings, base material, sugar, spirit
-    drink, spiced; see numbers()) to a database
-    built before they were metadata, from data/rums.jsonl. They are not part of the embedded
-    text, so the vectors stay valid and no new ingest (with hours of embedding) is needed.
+    drink, spiced; see numbers()) to an existing database, from data/rums.jsonl. They are
+    not part of the embedded text, so the vectors stay valid and no new ingest (with hours
+    of embedding) is needed.
     LlamaIndex keeps the metadata twice per chunk: as columns of the JSON (for filters) and
     inside the stored node "_node_content" (what it rebuilds the node from), so both get them.
     Running it again changes nothing."""

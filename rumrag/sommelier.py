@@ -33,10 +33,10 @@ from .wishes import (ANCHOR, LIMITS, STEP_UP, UNDERSTAND, Population, Wishes, fo
 log = logging.getLogger("rum-sommelier")
 
 # The answer prompt. Only what holds for every answer is a rule here; what only holds for
-# one kind of message is in its task (TASKS), so that it can't bend the others: a rule
-# about member reviews, meant for recommendations, made a general question end with a
-# review of the example rum. The tone is shown with a short example instead of being
-# described: four rewordings of a description either did nothing or overdid it.
+# one kind of message is in its task (TASKS), so that it can't bend the others (a rule
+# about member reviews, meant for recommendations, would turn a general question into a
+# review of the example rum). The tone is shown with a short example instead of being
+# described: descriptions of a tone either change nothing or get overdone.
 PROMPT = PromptTemplate(
     "You are a friendly, honest rum sommelier chatting with a rum lover: plain-spoken, "
     "never flattering or gushing.\n"
@@ -251,8 +251,8 @@ def _misplaced(text: str, at: int, start: int, end: int, ref: str,
 def place_citations(answer: str, names: dict[str, str]) -> str:
     """A rum's citation belongs right after its name: it links the rum's page, not a
     particular sentence. Models put it at the end of the sentence, in the middle ("passt der
-    [RX1570] Stroh 80") or used it instead of the name ("[RX11117] für 148 € setzt ...",
-    "Am besten passt [RX323] zu ..."), which left a bare number in the app. Where the id
+    [RX1570] Stroh 80") or use it instead of the name ("[RX11117] für 148 € setzt ...",
+    "Am besten passt [RX323] zu ..."), which leaves a bare number in the app. Where the id
     stands for the name, the name is put in; else the id moves behind the nearest mention
     of the rum in its paragraph (else the nearest earlier one). An id the answer never
     names stays where it is, as a footnote to its sentence. Forum ids stay where they are,
@@ -350,7 +350,7 @@ class Source:
 
 # How many rums a reviewer has rated, as the notes say it: only "experienced" (EXPERIENCED
 # or more) or "newer" (fewer than NOVICE), nothing in between. The exact number ("a member
-# with 1723 ratings") tells a reader nothing and the model kept quoting it. RumX reviewers
+# with 1723 ratings") tells a reader nothing, and models like to quote it. RumX reviewers
 # are seasoned: half the reviews come from members who have rated 564 rums or more.
 EXPERIENCED, NOVICE = 1000, 200
 
@@ -456,8 +456,8 @@ def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
              splits: dict[str, tuple[float, float]] | None = None) -> str:
     """The notes for the LLM, grouped by rum: one heading with id and key facts in words
     ("no current offer" rather than price_eur 0), then its profile, then its reviews. Raw
-    metadata in front of every chunk cost tokens and needed rules to explain it, and a model
-    comparing two rums mixed up chunks that were not grouped. compare: rums the user named
+    metadata in front of every chunk costs tokens and needs rules to explain it, and a model
+    comparing two rums mixes up chunks that are not grouped. compare: rums the user named
     only as a comparison ("sweet like A"); their heading says so. similar: rums suggested
     because they resemble the best match, with what they share; their heading says so too.
     splits: rums that experienced and less experienced reviewers judge differently
@@ -496,8 +496,8 @@ def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
                 facts.append("spirit drink on a rum base (not rum by EU law)")
             elif m.get("spiced"):
                 facts.append("spiced rum")
-            # What makes a rum stand out goes into the heading: as line 15 of its profile
-            # an award was overlooked, and that a rating is high FOR ITS PRICE the model
+            # What makes a rum stand out goes into the heading: deep in the profile an
+            # award is easily overlooked, and that a rating is high FOR ITS PRICE the model
             # cannot know at all (see Population.value).
             value = population.value(m.get("price_eur") or 0, m.get("rating") or 0) \
                 if population else None
@@ -526,9 +526,8 @@ def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
     return "\n\n".join(blocks) or "(nothing found)"
 
 
-# RumX has the same pages in German under /de/ with the same slug (checked 2026-12-11:
-# rumx.com/de/rums/12785/that-boutique-y-rum-company-... = the /en/ slug). The scrape used
-# the English sitemap, so links follow the language of the conversation here.
+# RumX has the same pages in German under /de/ with the same slug. The scrape used the
+# English sitemap, so links follow the language of the conversation here.
 def _spread(scores: dict[str, float]) -> dict[str, float]:
     """Scores spread over 0..1 (the weakest 0, the best 1), as rank() does with relevance."""
     low, high = min(scores.values(), default=0.0), max(scores.values(), default=0.0)
@@ -569,8 +568,8 @@ def _stop_reason(raw) -> str:
 def _complete(llm: LLM, prompt: PromptTemplate, **kwargs) -> str:
     """llm.predict, but a reply cut off at the length limit counts as an error. Anthropic,
     OpenAI and Ollama return the half sentence without complaint (Ollama when its context
-    window is full: prompt, thinking and answer share it), and the app showed it as if it
-    were the answer, or showed nothing at all."""
+    window is full: prompt, thinking and answer share it), and the app would show it as if
+    it were the answer, or show nothing at all."""
     if llm.metadata.is_chat_model:  # all providers here; a plain completion model in tests
         reply = llm.chat(prompt.format_messages(llm=llm, **kwargs))
         answer = reply.message.content or ""
@@ -632,8 +631,8 @@ class Sommelier:
             wishes = parse_wishes(raw, fallback_query=question)
             if wishes.understood:
                 break
-            # Without the JSON every wish is lost ("unter 50 €" was ignored); a second try
-            # usually works. The reply goes to the log so the cause can be found.
+            # Without the JSON every wish is lost ("unter 50 €"); a second try usually
+            # works. The reply goes to the log so the cause can be found.
             log.warning("UNDERSTAND reply %d was no JSON: %r", attempt, raw[:500])
         if wishes.language != "German" and looks_german(question):
             wishes.language = "German"
@@ -644,7 +643,7 @@ class Sommelier:
             if not earlier or looks_german(earlier[-1]):
                 wishes.language = "German"
         # A number named now wins over a step of the same kind: "pur, aber unter 28 €"
-        # after a 13 € rum also came back as "cheaper" and became "below 12.61 €".
+        # after a 13 € rum means up to 28 €, not "cheaper than 13 €".
         for what, keys in LIMITS.items():
             if what in wishes.steps and any(
                     getattr(wishes, key) and getattr(wishes, key) != (previous or {}).get(key)
@@ -656,8 +655,7 @@ class Sommelier:
         last_refs = [ref for ref in dict.fromkeys(re.findall(r"\bRX\d+\b", last))
                      if ref in self.population.facts]
         wishes.follow([self.population.facts[ref] for ref in last_refs])
-        # No word about price: "stattdessen" after a 31 € Don Papa brought a 79 € rum, and
-        # "something like Zacapa 23" cask strength bottles near 100 €. An alternative stays
+        # No word about price: an alternative ("stattdessen", "so etwas wie Zacapa 23") stays
         # in the price range of the rum it replaces: the rums named as a comparison, or
         # those the last answer was about (not after recommendations: "und sonst?" there
         # keeps whatever price wishes it had).
@@ -737,8 +735,7 @@ class Sommelier:
             wishes.intent = "recommend"
         year = re.search(r"\b20\d\d\b", question)
         if wishes.award and year and not re.search(r"\b20\d\d\b", wishes.award):
-            # "die Top 3 bei den RumX Awards 2025": the model dropped the year and the 2026
-            # list came back
+            # "die Top 3 bei den RumX Awards 2025": the year counts even if the model drops it
             wishes.award = f"{wishes.award} {year.group()}"
         if wishes.award and wishes.max_price and not self.awards.names_category(wishes.award):
             # "Was hat bei den RumX Awards unter 50 € gewonnen?" understood as "RumX Awards"
@@ -749,8 +746,7 @@ class Sommelier:
         if wishes.award and wishes.max_price and wishes.max_price == self.awards.price_limit(
                 wishes.award):
             # "unter 50 €" named the category "Best Rum up to €50", not a budget: as a budget
-            # it turned the gold winner (58 € today) into an "a few euros more" tip and put
-            # the bronze first.
+            # it would turn the gold winner (58 € today) into an "a few euros more" tip.
             wishes.max_price = None
         if understood is not None:
             understood.clear()
@@ -788,9 +784,8 @@ class Sommelier:
         referred = [ref for ref in dict.fromkeys(referred) if ref not in avoid][:n_rums]
         if wishes.intent == "recommend":
             # A follow-up ("und sonst?", "darf etwas mehr kosten") wants rums they have not
-            # seen yet: "und sonst?" got the same three rums again, and after "zu teuer" and
-            # "etwas mehr" the rum turned down as too expensive came back. A rum they name
-            # again is still welcome (referred).
+            # seen yet, not the same ones again or one turned down as too expensive. A rum
+            # they name again is still welcome (referred).
             avoid |= {ref for role, text in history or [] if role == "assistant"
                       for ref in re.findall(r"\bRX\d+\b", text)} - set(referred)
         if referred and wishes.intent != "recommend":
@@ -827,7 +822,7 @@ class Sommelier:
         forum = [_eq("kind", "forum")]
         hits = self._search(query, forum, forum_k, "hybrid")
         # Many threads are German and the search query is English: the question itself
-        # finds them better ("Sind gesüßte Rums ihr Geld wert?" missed the German thread).
+        # finds them better.
         if question.strip() != wishes.query.strip():
             own = QueryBundle(question, embedding=Settings.embed_model.get_query_embedding(question))
             hits += self._search(own, forum, 1)
@@ -865,22 +860,21 @@ class Sommelier:
                               if ref in self.population.price_of])),
                       language=language,
                       today=date.today().strftime("%d %B %Y"),
-                      # a general question needs less room, six rums need more
-                      # (raised by half: 17 of 46 test answers used 90 % or more of the old
-                      # 100 / max(150, 35 per rum), leaving no room for practical hints)
+                      # a general question needs less room, six rums need more; enough
+                      # to leave room for practical hints
                       words=150 if wishes.intent == "question" else max(225, 52 * len(picked)),
                       query_str=question)  # the answer uses the original question
         answer = _complete(llm, PROMPT, **fields)
         if language == "German" and not looks_german(answer):
-            # The notes are English, and Flash-Lite now and then answers a German question
-            # in English (3 of 37 in a test run) despite "Answer in German". Asked again
-            # with the reason spelled out, it keeps to German.
+            # The notes are English, and small models now and then answer a German question
+            # in English despite "Answer in German". Asked again with the reason spelled
+            # out, they keep to German.
             log.warning("German question answered in another language, asking again")
             answer = _complete(llm, PROMPT, **{**fields, "language": (
                 "German (the notes are in English, but the whole answer must be German)")})
         elif foreign_letters(answer) and not foreign_letters(question):
-            # Flash-Lite once wrote "Kসহfeenoten": a slip into another script in the middle
-            # of a word. The answer can't be repaired, so it is written once more.
+            # Small models sometimes slip into another script mid-word ("Kসহfeenoten").
+            # The answer can't be repaired, so it is written once more.
             log.warning("answer contains letters of another script, asking again")
             answer = _complete(llm, PROMPT, **fields)
         answer = fix_citations(answer, {n.node.metadata["ref"] for n in nodes})
@@ -903,8 +897,8 @@ class Sommelier:
         the words occur, without weighing rare words higher, so a word found in most texts
         ("rum" 91 %, "rating" 84 %, "review" 71 %, "tasting" 61 %, "notes" 59 %) only favours
         long texts that repeat it, and drowns the rare words that keyword search is for
-        (names, places, marks): "Hampden 1998 Velvet ... tasting notes reviews" put a Caroni
-        first. So words in more than COMMON of all texts are left out. The embedding search
+        (names, places, marks): "Hampden 1998 Velvet ... tasting notes reviews" can put a
+        Caroni first. So words in more than COMMON of all texts are left out. The embedding search
         keeps the full query."""
         return " ".join(w for w in re.findall(r"\w+", query)
                         if _STEM.stem(w.lower()) not in self.common)
@@ -992,9 +986,9 @@ class Sommelier:
         if (bare and wishes.intent == "recommend" and not places and use is None
                 and self.population.most_rated):
             # "Rum?", "Ein guter Rum": nothing to search for, and the best matches of "rum"
-            # were chance (a 240 € Diplomático, a spiced spirit drink). The rums most members
-            # rated are the safer start, all equally relevant, so the ranking decides by
-            # rating and price (and any wish); the answer then asks what they like.
+            # are chance. The rums most members rated are the safer start, all equally
+            # relevant, so the ranking decides by rating and price (and any wish); the
+            # answer then asks what they like.
             top = [ref for ref in self.population.most_rated if ref not in avoid][:candidates]
             relevance, meta = {}, {}
             for hit in self._search(query, rum_filters + [
@@ -1056,18 +1050,18 @@ class Sommelier:
                 relevance[ref] = max(relevance.get(ref, 0.0), score)
             meta.update(more_meta)
         if wishes.intent == "question":
-            # Examples for a general question. The best text matches alone were chance ("how
-            # strong may rum be?" -> a 66.6 % single cask with 14 ratings, introduced with
-            # "Denk nur an ..."): an example only helps if the reader may know it, so well-known
-            # rums, and the wishes in the question count ("most alcohol" -> strong ones).
+            # Examples for a general question. The best text matches alone are chance ("how
+            # strong may rum be?" -> an obscure single cask): an example only helps if the
+            # reader may know it, so well-known rums, and the wishes in the question count
+            # ("most alcohol" -> strong ones).
             return rank(relevance, meta, replace(wishes, popular=True), 2,
                         self.population)[0], None, {}
         # The use they named ("baking rum balls") is searched on its own and counts like a
         # wish. The query also holds the styles an expert would pick for it, and those words
-        # drowned the use: with "rum balls baking dark molasses Jamaican aged" Stroh 80, whose
-        # profile says "baking rum for punch, grog and rum balls", was not among the first 30
-        # keyword hits; with "baking rum balls" it was first. As one more vote in the same
-        # fusion it still lost to rums found by both searches.
+        # drown the use: with "rum balls baking dark molasses Jamaican aged" Stroh 80, whose
+        # profile says "baking rum for punch, grog and rum balls", is not among the first 30
+        # keyword hits; with "baking rum balls" it is first. As one more vote in the same
+        # fusion it would still lose to rums found by both searches.
         use_score: dict[str, float] = {}
         if use:
             for filters in [rum_filters] + ([rum_filters + extra] if extra else []):
@@ -1103,8 +1097,8 @@ class Sommelier:
         picked, step_up = rank(relevance, meta, wishes, n_rums, self.population, fits,
                                listed=bool(places) and ranked)
         # "More like this": for "Rumkugeln" only Stroh 80 is talked about in connection with
-        # baking, so the other picks matched the question only weakly and the answer left
-        # them out. Their places go to the rums most similar in character to the best
+        # baking, so the other picks match the question only weakly and the answer would
+        # leave them out. Their places go to the rums most similar in character to the best
         # match instead, which answers "what else is like it" with data. Not for a wish
         # for variety, which wants the opposite.
         if wishes.variety or places or len(picked) < 2 or not relevance:

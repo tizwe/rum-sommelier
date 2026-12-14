@@ -1,9 +1,8 @@
 """RumX Community Awards: which rums won what, so a question about awards ("welcher Rum hat
 bei den Awards unter 30 € am besten abgeschnitten?") is answered from the award lists
-themselves. In the texts the awards are one line of each profile, and a search found them
-only by chance: a member's remark about a packaging medal instead of the actual winners,
-and "nothing reliable" about place 3 of a list whose place 3 simply was not among the
-search hits.
+themselves. In the texts the awards are one line of each profile, so a search finds them
+only by chance: a member's remark about some medal rather than the actual winners, or a
+list without its place 3 because that rum was not among the search hits.
 
 The profile line reads "Awards: RumX Community Award 2026 - For Every Budget: up to €30
 (Top 3); RumX Community Award 2026 - Best White Rum (Gold)". Each category has places 1-10,
@@ -73,8 +72,8 @@ class Awards:
 
     def tally(self, wish: str) -> dict[str, float]:
         """For "which rum won the most": every place a rum got on the lists the wish refers
-        to, added up (a win counts 1, 10th place 0.1). The best place alone made a rum with
-        one win and three lower places look like one with four wins."""
+        to, added up (a win counts 1, 10th place 0.1). With the best place alone, a rum with
+        one win and three lower places would look like one with four wins."""
         score: dict[str, float] = {}
         for a in self._match(wish)[0]:
             score[a.ref] = score.get(a.ref, 0.0) + (PLACES + 1 - a.place) / PLACES

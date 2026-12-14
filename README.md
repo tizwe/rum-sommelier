@@ -1,0 +1,123 @@
+# Rum-Sommelier
+
+A hobby project: a chat app that recommends rums and answers questions about them, based
+on what the [RumX](https://www.rumx.com) community wrote: about 10,000 rum profiles, their
+member reviews, and threads from the RumX forum. Under the hood it is a retrieval-augmented
+generation (RAG) pipeline on LlamaIndex and pgvector.
+
+**Live demo:** https://rum-sommelier.streamlit.app (German UI; if nobody used it for a
+while, Streamlit has to wake it up first)
+
+Example questions:
+
+- "Was halten Kenner vom Don Papa?"
+- "Funky Jamaica-Rum für einen Mai Tai, unter 30 €" → and then "zu teuer" or "und stärker?"
+- "Was hat bei den RumX Awards bis 50 € gewonnen?"
+- "Etwas wie Smith & Cross, aber pur trinkbar"
+
+Every answer cites its sources (rum pages and forum threads), so each claim can be checked
+against what members actually wrote.
+
+## How it works
+
+```mermaid
+flowchart LR
+    Q["Question + chat history"] --> U["UNDERSTAND (LLM)<br/>JSON: search query, intent,<br/>budget, strength, names ..."]
+    U --> S["Hybrid search<br/>e5 vectors + Postgres full text,<br/>reciprocal rank fusion"]
+    S --> R["Re-rank in code<br/>wishes vs. all rums"]
+    R --> C["Context per rum<br/>profile + best reviews<br/>+ forum threads"]
+    C --> A["Answer LLM<br/>with citations"]
+```
+
+**Ingest.** Each rum becomes two documents: a *profile* (facts, ratings, awards and RumX's
+own taste summary, labelled as such) and its *member reviews*. Reviews are packed into
+chunks whole, so every chunk starts with who wrote it, their rating and how experienced
+they are. Numbers like price, alcohol content, age and number of ratings are stored as
+metadata, not embedded: embeddings can't compare numbers.
+
+**Understand.** A first, small LLM call turns the message into JSON: an English search
+query (the reviews are English, most questions German), the intent (recommendation,
+question about a rum, general question, off-topic) and the wishes (budget, "günstig",
+strength, age, origin, cane juice or molasses, what it's for, rums named or referred to).
+Follow-ups like "zu teuer" or "noch stärker" are worked out in code from the rums suggested
+last.
+
+**Retrieve and re-rank.** Vector and keyword search each collect candidates; they are
+merged by reciprocal rank fusion, counting each rum by its best chunk. The wishes then
+re-rank about 20 candidates instead of filtering them, so a rum slightly over budget can
+still come as an "a few euros more" tip. "Cheap" or "strong" are measured against all rums,
+not just the candidates.
+
+**Answer.** For each picked rum the model gets its profile and the reviews that fit the
+question best, grouped under one heading with the key facts in words. The answer is
+checked after generation: citations are repaired and moved next to the rum's name, ids the
+model was not given are dropped, and an answer in the wrong language is written again.
+
+## Design decisions
+
+- **Code computes, the model writes.** RAG only sees a handful of retrieved notes. Anything
+  that needs all the data is done in code and handed to the model as a fact: who won the
+  most RumX awards, whether a rating is high *for its price*, whether experienced and new
+  reviewers disagree about a rum.
+- **Re-ranking over hard filters.** A misread wish only changes the order, never empties
+  the result. Stated limits ("unter 40 €", "mindestens 55 %") are still strict as long as
+  some rums meet them; if none do, the answer says so.
+- **Names are looked up, not searched.** "Smith & Cross oder Wray & Nephew?" finds Jamaican
+  overproofs in general by meaning. Named rums are matched by the words of all ~10,000
+  names, weighted by how rare each word is (IDF).
+- **Keyword search without the common words.** Postgres ranks full-text hits by frequency,
+  so words found in most texts ("rum", "notes") are left out of the keyword query and the
+  rare ones (names, places, marks) decide.
+- **Any model.** Ollama (local), Claude, OpenAI or Gemini, chosen in `.env` or in the app.
+  The hosted demo runs on a free model with a paid fallback when it is overloaded, and a
+  daily question limit.
+
+## Testing the answers
+
+`python -m rumrag probe` asks a fixed set of tricky questions and writes everything to a
+Markdown file: the answer, the understood wishes, which sources were cited and which were
+found but not used, and the full context the model saw. The cases cover grounding (no facts
+that are not in the notes), rums that don't exist, wrong premises, prompt injection,
+follow-ups across several messages and language switches. `--questions FILE` runs your own
+list, `--bare` asks the same model without RAG for comparison.
+
+## Run it locally
+
+Needs Python 3.12+ and Docker.
+
+```bash
+pip install -r requirements.txt
+docker compose up -d                 # Postgres with pgvector on port 5433
+cp .env.example .env                 # pick an LLM provider, add its key
+pip install llama-index-llms-ollama  # only for a local model via Ollama
+
+python -m rumrag scrape --limit 11000   # RumX rum pages -> data/rums.jsonl (1.5 s per page)
+python -m rumrag scrape-forum           # two forum categories -> data/forum.jsonl
+python -m rumrag ingest                 # chunk, embed, store
+
+streamlit run app.py
+python -m rumrag ask "Ein runder Rum zum Pur-Trinken unter 40 €" --show-context
+```
+
+The scraped data is not part of this repository: reviews and posts belong to their
+authors. The scrapers are polite (one request every 1.5 s) and only fetch pages that
+RumX's `robots.txt` allows.
+
+## Project layout
+
+| File | What it does |
+| --- | --- |
+| `rumrag/scrape.py`, `scrape_forum.py` | Fetch rum pages and forum threads |
+| `rumrag/ingest.py` | Documents, chunking, embeddings, pgvector |
+| `rumrag/wishes.py` | The UNDERSTAND prompt, parsing its JSON, re-ranking |
+| `rumrag/sommelier.py` | Retrieval, context building, answer prompt, citation repair |
+| `rumrag/names.py` | Finding rums by name |
+| `rumrag/awards.py` | RumX Community Awards from the profiles |
+| `rumrag/probe.py` | Test runs with fixed question sets |
+| `rumrag/setup.py`, `config.py`, `models.py` | Embedding model, LLM providers, database |
+| `app.py` | Streamlit chat app |
+
+## Stack
+
+LlamaIndex, PostgreSQL with pgvector (hybrid search), `intfloat/multilingual-e5-small`
+embeddings, Streamlit. Hosted on Streamlit Community Cloud with a Neon Postgres database.

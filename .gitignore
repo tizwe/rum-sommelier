@@ -3,12 +3,4 @@ __pycache__/
 .venv/
 .env
 .streamlit/secrets.toml
-# local leftovers, not part of the project
-db/
-.claude_tmp/
-REVIEW.md
 .DS_Store
-assets/logo.jpeg
-testfaelle-*.py
-forum-fragen.py
-ki-fragen.py

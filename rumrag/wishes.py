@@ -149,9 +149,8 @@ PRIOR = 0.3     # without a word about rating, better rated rums still get a sma
 CHEAP = 0.25    # "günstig" without a number: the cheapest quarter of all rums
 DEAR = 2 / 3    # "expensive": the dearest third of all rums (from about 130 €)
 DOUBLING = 0.15  # without a word about price: minus this per doubling above NORMAL_PRICE
-# ... the price where that starts, in euros: a quantile would follow what RumX lists, and
-# the many single-cask bottlings at the top (20 bottles each) count as much as a rum sold
-# in millions, so even the cheapest quarter (42 €) started too late
+# ... the price where that starts, in euros. A fixed price, not a quantile: RumX lists many
+# single-cask bottlings (20 bottles each) that count as much as a rum sold in millions
 NORMAL_PRICE = 30.0
 POOR = 0.4      # minus this for the first rating point below POOR_BELOW, less for each further one
 POOR_BELOW = 0.25  # ... the rating quantile of all rums where that starts (the bottom quarter)
@@ -206,9 +205,9 @@ class Wishes:
 
     def carry(self) -> dict:
         """The wishes to hand to the next message (UNDERSTAND's "Wishes behind the last
-        answer"), in UNDERSTAND's own fields, only those that are set. Each message used to be
-        understood from the chat text alone, so a budget the code had worked out ("zu teuer"
-        -> up to 22 €) was gone with the next follow-up ("und etwas stärker?" -> 400 €)."""
+        answer"), in UNDERSTAND's own fields, only those that are set. From the chat text alone,
+        a budget the code worked out ("zu teuer" -> up to 22 €) would be lost with the next
+        follow-up ("und etwas stärker?")."""
         keep = ("intent", "query", "max_price", "min_price", "price", "rating", "min_rating",
                 "min_abv", "max_abv", "strength", "count", "sold_out", "countries", "material",
                 "min_age", "age", "popular", "variety", "unsweetened", "real_rum", "cooking",
@@ -222,8 +221,8 @@ class Wishes:
         """Steps like "zu teuer", "etwas mehr", "noch stärker" or "jünger" are relative to the
         rums suggested last, so the limits are worked out here from their facts (earlier: one
         dict per rum with price, alcohol, age, rating; 0 = unknown). Left to the model, "a bit
-        more" after a 63 € rum gave a 395 € bottle, and as a plain "strong" wish "noch
-        stärker" brought the same 69 % rums again ("there is no stronger rum")."""
+        more" after a 63 € rum can become a 395 € bottle, and "noch stärker" as a plain
+        "strong" wish brings back the same rums."""
         if self.intent != "recommend":
             return
         for what, way in self.steps.items():
@@ -350,7 +349,7 @@ class Wishes:
         if not (self.max_price or self.min_price or self.price):
             lines.append("Mention the prices, so the user can ask for something cheaper.")
         if prices and len(prices) > 1 and self.price_matters():
-            # the model got "even cheaper" wrong for a dearer rum twice: the order is a fact
+            # the order is a fact, else models may call a dearer rum "even cheaper"
             lines.append("By price, cheapest first: " + ", ".join(
                 f"[{ref}] {price:.2f} €" for ref, price in sorted(prices, key=lambda x: x[1]))
                 + ". Say a rum is cheaper or dearer only as this order shows.")
@@ -397,9 +396,9 @@ GERMAN_WORDS = frozenset(
 
 
 def looks_german(text: str) -> bool:
-    """A German message, by its small words. The model's language field is not enough: on a
-    German question about "Marks bei Jamaika-Rums wie DOK oder LROK" with English forum
-    notes the answer came back in English, with English links."""
+    """A German message, by its small words. The model's language field is not enough: a
+    German question full of English terms ("Marks wie DOK oder LROK") can come back as
+    "English"."""
     words = re.findall(r"[a-zäöüß]+", text.lower())
     # only small words, never letters like "ä": a rum name with an umlaut in an English
     # question must not switch the conversation to German
@@ -426,7 +425,7 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
         min_price = None
     around = _number(data.get("around_price"))
     if around and 0 < around < 100_000 and not (min_price or max_price):
-        # "um die 40 €" became "up to 40 €" and brought 23-33 € rums: a target is a range
+        # "um die 40 €" is a target, not an upper limit: a range around it
         min_price, max_price = round(around * (1 - AROUND), 2), round(around * (1 + AROUND), 2)
     price = data.get("price") if data.get("price") in ("low", "high") else None
     if min_price and price == "high":  # "special, over 80 €": the limit says it, no rarities
@@ -487,8 +486,8 @@ def _percentile(value: float, values: list[float]) -> float:
 class Population:
     """Prices and alcohol contents of all rums (sorted). "Cheap" and "strong" mean cheap and
     strong among all rums: measured only against the 20 candidates, a search for strong rums
-    finds mostly expensive cask-strength bottlings, and the cheapest of those (78 €) counted
-    as cheap."""
+    finds mostly expensive cask-strength bottlings, and the cheapest of those (78 €) would
+    count as cheap."""
     prices: list[float] = field(default_factory=list)  # with a current offer
     abvs: list[float] = field(default_factory=list)    # where known
     rated: list[tuple[float, float]] = field(default_factory=list)  # (price, rating), sorted
@@ -517,9 +516,8 @@ class Population:
         return values[int(q * (len(values) - 1))] if values else None
 
     def price_range(self, wish: str | None) -> tuple[float, float] | None:
-        """"cheap" = the cheapest quarter of all rums with an offer (about 43 €; a third,
-        about 51 €, felt too dear for "günstig"), "expensive" = the dearest third; None
-        without a wish or data."""
+        """"cheap" = the cheapest quarter of all rums with an offer (up to about 43 €),
+        "expensive" = the dearest third; None without a wish or data."""
         if not (wish and self.prices):
             return None
         return ((0.01, self.quantile(self.prices, CHEAP)) if wish == "low"
@@ -576,8 +574,8 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
     prices = sorted(p for p in price.values() if p)
     ratings = sorted(r for r in rating.values() if r)
     # Cheap, strong, well rated, old, popular: compared with all rums, if known (see
-    # Population). Among the 20 candidates alone, the best of a mediocre lot got the full
-    # bonus, as a 78 € rum once counted as cheap.
+    # Population). Among the 20 candidates alone, the best of a mediocre lot would get the
+    # full bonus.
     pop = population or Population()
     all_prices = pop.prices or prices
     all_abvs = pop.abvs or abvs
@@ -614,7 +612,7 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
                 s += WEIGHT * (r if w.rating == "high" else 1 - r)
             else:  # a sommelier recommends good rums unless asked otherwise
                 s += PRIOR * r
-            # A 5/10 Captain Morgan won "cheap vanilla rum" on price: the bonus above hardly
+            # On price alone a 5/10 rum can win "cheap vanilla rum": the bonus above hardly
             # separates poor rums from mediocre ones, so a poorly rated rum loses on top.
             # The first point below the bottom quarter costs POOR, each further one less
             # (log): 5.0 or 3.5 is both "poor", while 7.0 or 8.5 is a real difference.
@@ -629,10 +627,9 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
         if w.popular:
             s += WEIGHT * _percentile(count[ref], all_counts)
         elif w.cooking and not w.rating and not listed:
-            # Without the rating nothing held back obscure bottles: a coffee rum liqueur
-            # rated by one member came up for Rumkugeln again and again. For baking, people
-            # buy what is well known (in the supermarket), so many ratings give the edge the
-            # rating gives otherwise.
+            # Without the rating nothing holds back obscure bottles (a liqueur rated by one
+            # member). For baking, people buy what is well known (in the supermarket), so
+            # many ratings give the edge the rating gives otherwise.
             s += PRIOR * _percentile(count[ref], all_counts)
         return s
 
@@ -690,7 +687,7 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
         picked = best(within) or sorted((r for r in ordered if price[r]), key=price.get)[:n] \
             or ordered[:n]
         # The "a bit more" tip only makes sense next to rums within the budget, and not
-        # after "too expensive": it offered the very price the user had just turned down.
+        # after "too expensive", which just turned that price down.
         if w.steps.get("price"):  # "zu teuer", "etwas mehr": in price order, see below
             picked.sort(key=lambda r: price[r] or float("inf"))
         if not within or w.steps.get("price") in ("less", "between") or w.anchored:
@@ -699,19 +696,19 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
     picked = best(ordered)
     if cheap or w.steps.get("price"):
         # "günstig": the cheapest first. After "etwas mehr" the answer talks in prices
-        # ("noch ein Stück teurer"), and in score order it called a cheaper rum dearer.
+        # ("noch ein Stück teurer"), so the order has to match them.
         picked.sort(key=lambda r: price[r] or float("inf"))
     if not (w.price or w.min_price or listed) and len(picked) == n > 1 and prices:
         # No word about price: if all picks are on the expensive side ("best rum?" tends to
         # find rare bottles), the last one makes way for the best cheaper candidate.
-        # compared with all rums: among 20 cask-strength candidates even 119 € was "cheap"
+        # compared with all rums: among 20 cask-strength candidates even 119 € looks cheap
         median = (population.quantile(population.prices, 0.5)
                   if population and population.prices else sorted(prices)[len(prices) // 2])
         if all(price[r] > median for r in picked):
             cheaper = next((r for r in ordered if 0 < price[r] <= median), None)
             if not cheaper:
-                # Nothing that fits costs less than most rums (pencil shavings may start at
-                # 85 €): then the cheapest of the better candidates, if it is clearly cheaper
+                # Nothing that fits costs less than most rums (a rare note like "pencil
+                # shavings"): then the cheapest of the better candidates, if it is clearly cheaper
                 # than every pick, so the answer still has a more affordable option.
                 pool = [r for r in ordered[:max(2 * n, 10)] if price[r] and r not in picked]
                 lowest = min(pool, key=price.get, default=None)

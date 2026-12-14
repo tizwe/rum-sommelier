@@ -158,7 +158,7 @@ def vector_store() -> PGVectorStore:
 def _metadata_indexes(db) -> None:
     """Indexes on the rum id and the kind of chunk. Per answer about twenty searches filter
     by them (each picked rum's profile and reviews, the forum threads), and without an index
-    each one read the whole table: 0.4 s for one rum's profile on a laptop, 15 s for a whole
+    each one reads the whole table: 0.4 s for one rum's profile on a laptop, 15 s for a whole
     answer, far more on the small hosted database. With them: well under a second.
     Created once (a database restored from a dump brings them along)."""
     from sqlalchemy import text
