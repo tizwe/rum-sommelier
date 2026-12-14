@@ -85,7 +85,8 @@ list, `--bare` asks the same model without RAG for comparison.
 
 Prices on RumX change every week; reviews and new rums come in more slowly. A GitHub
 Actions workflow runs `python -m rumrag update` on Saturday and Sunday night. Each run
-fetches the rum pages that were checked longest ago (new rums first) for five hours, then
+fetches the rum pages that were checked longest ago (new rums first; sold-out rums only
+every second weekend) for five hours, then
 the forum threads with new posts, and changes only what changed: new prices and numbers go
 straight into the metadata without new embeddings, changed profiles and reviews are
 embedded again, and new chunks are stored before the old ones are deleted. What changed is

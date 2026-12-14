@@ -3,7 +3,7 @@ every weekend (.github/workflows/update.yml).
 
 Prices change every week, reviews and RumX's summaries now and then, and new rums appear.
 Each run fetches the rum pages that were checked longest ago, new ones first, until its time
-is up, and changes only what changed:
+is up (rums without a current offer only every second weekend), and changes only what changed:
 
 - price, rating and the other numbers: written into the chunks' metadata. They are not part
   of the embedded text, so the vectors stay valid.
@@ -22,7 +22,7 @@ import json
 import re
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from llama_index.core import Settings
@@ -36,8 +36,11 @@ from .scrape_forum import CATEGORIES, SKIP_THREADS, all_posts, thread_record, to
 from .setup import engine, init_settings, vector_store
 
 TABLE = f"data_{config.TABLE}"
-CHECKS = "page_checks"  # ref ("RX43" or "F18995"), name, version (forum only), checked
+CHECKS = "page_checks"  # ref ("RX43" or "F18995"), name, version (forum only), checked, sold_out
 NEVER = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# A rum without a current offer (44 % of them, mostly sold out) has no price to change and
+# rarely new reviews: it is checked every second weekend only (13 days leave a day's slack).
+SOLD_OUT_EVERY = timedelta(days=13)
 # A chunk's embedded text starts with the rum's name and country, so when RumX renames a rum
 # (Plantation -> Planteray) all its chunks are embedded again. The rating is in there too, but
 # it changes with every new rating, and a vector made with 8.1 instead of 8.2 finds the same.
@@ -77,19 +80,25 @@ class Updater:
         with self.db.begin() as conn:
             conn.execute(text(f"CREATE TABLE IF NOT EXISTS {CHECKS} (ref text PRIMARY KEY, "
                               "name text, version text, checked timestamptz)"))
+            conn.execute(text(f"ALTER TABLE {CHECKS} ADD COLUMN IF NOT EXISTS sold_out boolean "
+                              "NOT NULL DEFAULT false"))
 
     def rums(self, client: httpx.Client, delay: float, deadline: float, limit: int | None) -> None:
         urls = product_urls(client)
         if len(urls) < 5000:  # a broken sitemap must not look like "nothing to do"
             raise SystemExit(f"only {len(urls)} rums in the sitemap: did RumX change it?")
         with self.db.connect() as conn:
-            checked = dict(conn.execute(text(
-                f"SELECT ref, checked FROM {CHECKS} WHERE ref LIKE 'RX%'")).all())
+            rows = conn.execute(text(
+                f"SELECT ref, checked, sold_out FROM {CHECKS} WHERE ref LIKE 'RX%'")).all()
+        checked = {r: when for r, when, _ in rows}
+        resting = {r for r, when, sold_out in rows
+                   if sold_out and when > datetime.now(timezone.utc) - SOLD_OUT_EVERY}
         ref = {url: "RX" + re.search(r"/rums/(\d+)/", url).group(1) for url in urls}
         # never checked first (False sorts before True), then the longest ago
-        todo = sorted(urls, key=lambda url: (ref[url] in checked, checked.get(ref[url], NEVER)))
+        todo = sorted((url for url in urls if ref[url] not in resting),
+                      key=lambda url: (ref[url] in checked, checked.get(ref[url], NEVER)))
         print(f"{len(urls)} rums on RumX, {sum(r not in checked for r in ref.values())} never "
-              "checked; checking the oldest first")
+              f"checked, {len(resting)} sold out and checked recently; checking the oldest first")
         for i, url in enumerate(todo[:limit], 1):
             if time.monotonic() > deadline:
                 print("time is up, the next run continues here")
@@ -110,7 +119,8 @@ class Updater:
             self.counts["failed"] += 1
             return
         self.counts["checked"] += 1
-        self.checked.append({"ref": ref, "name": r["name"], "version": None})
+        self.checked.append({"ref": ref, "name": r["name"], "version": None,
+                             "sold_out": not r.get("price_low")})
         if not r["reviews"]:  # nothing to retrieve on, so not in the database (as in ingest)
             return
         docs = rum_documents(r)
@@ -177,10 +187,11 @@ class Updater:
                 set_metadata(conn, self.new_metadata)
             if self.checked:
                 conn.execute(text(f"""
-                    INSERT INTO {CHECKS} (ref, name, version, checked)
-                    VALUES (:ref, :name, :version, now())
+                    INSERT INTO {CHECKS} (ref, name, version, checked, sold_out)
+                    VALUES (:ref, :name, :version, now(), :sold_out)
                     ON CONFLICT (ref) DO UPDATE
-                    SET name = excluded.name, version = excluded.version, checked = now()"""),
+                    SET name = excluded.name, version = excluded.version, checked = now(),
+                        sold_out = excluded.sold_out"""),
                     self.checked)
         self.new_metadata, self.checked = {}, []
 
@@ -207,7 +218,8 @@ class Updater:
                     names, experience = self._rum_names(), self._experience()
                 docs = forum_documents(thread_record(t, category, posts), names, experience)
                 self._replace(ref, None, docs, self._stored(ref)[0].get(None))
-                self.checked.append({"ref": ref, "name": t["title"], "version": version})
+                self.checked.append({"ref": ref, "name": t["title"], "version": version,
+                                     "sold_out": False})
                 time.sleep(delay)
         self._save()
 
