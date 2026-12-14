@@ -163,6 +163,20 @@ def merge_reviews(html_reviews: list[dict], ld_reviews: list[dict]) -> list[dict
     return html_reviews + [rv for rv in ld_reviews if (rv["date"], rv["rating"]) not in shown]
 
 
+def read_rum(html: str, url: str) -> dict | None:
+    """One product page -> one rum record (a line of data/rums.jsonl); None if the page has
+    no product data."""
+    p = extract_product(html)
+    if not p:
+        return None
+    rum = simplify(p)
+    rum["url"] = url
+    rum.update(extract_page_info(html))
+    rum["distillery"] = rum["distillery"] or rum["origin"].get("Distillery")
+    rum["reviews"] = merge_reviews(extract_reviews(html), rum["reviews"])
+    return rum
+
+
 def fetch(client: httpx.Client, url: str, tries: int = 5) -> httpx.Response | None:
     """GET with retries, so one network hiccup does not kill a 4-hour overnight run.
     Backs off on errors and on 429/5xx; gives up on a URL after `tries` attempts."""
@@ -205,12 +219,7 @@ def scrape(limit: int = 600, delay: float = 1.5, seed: int = 42, part: int = 0, 
         with out.open("a") as f:
             for i, url in enumerate(todo, 1):
                 resp = fetch(client, url)
-                if resp is not None and resp.status_code == 200 and (p := extract_product(resp.text)):
-                    rum = simplify(p)
-                    rum["url"] = url
-                    rum.update(extract_page_info(resp.text))
-                    rum["distillery"] = rum["distillery"] or rum["origin"].get("Distillery")
-                    rum["reviews"] = merge_reviews(extract_reviews(resp.text), rum["reviews"])
+                if resp is not None and resp.status_code == 200 and (rum := read_rum(resp.text, url)):
                     f.write(json.dumps(rum, ensure_ascii=False) + "\n")
                     f.flush()
                 if i % 25 == 0:

@@ -34,7 +34,7 @@ UNDERSTAND = PromptTemplate(
     "it changes or adds. If it starts a new request, ignore them.\n\n"
     "Reply with one JSON object only, no other text:\n"
     '{"intent": "recommend", "language": "German", "query": "...", "names": [], '
-    '"reference": [], "rums": [], '
+    '"reference": [], "dislike": "", "rums": [], '
     '"max_price": null, "min_price": null, "around_price": null, "price": null, "rating": null, "min_rating": null, "min_abv": null, "max_abv": null, '
     '"strength": null, "count": null, "sold_out": false, "countries": [], "material": null, '
     '"min_age": null, "age": null, "popular": false, "forum": false, "variety": false, "steps": {}, "unsweetened": false, "real_rum": false, "cooking": false, "use": "", "award": ""}\n'
@@ -65,8 +65,15 @@ UNDERSTAND = PromptTemplate(
     "- names: the names of particular rums the new message asks about or wants compared or "
     "recommended, as written (\"Smith & Cross\", \"Hampden 8\"); else [].\n"
     "- reference: rums named only as a point of comparison, which they do not want "
-    "recommended (\"something like Zacapa 23\", \"I don't like Don Papa\"), and rums they or "
-    "the person it is for already drink (\"er trinkt gern Zacapa\"); else [].\n"
+    "recommended (\"something like Zacapa 23\", \"I don't like Don Papa\"), rums they or "
+    "the person it is for already drink (\"er trinkt gern Zacapa\"), and a rum from the "
+    "conversation they want alternatives to (\"Alternativen?\" after talking about Don "
+    "Papa -> [\"Don Papa\"]); else [].\n"
+    "- dislike: if the user says they don't like the reference rums or want the opposite, "
+    "their words for it, copied exactly from their message (\"mag Don Papa nicht\", \"viel "
+    "zu süß\", \"das Gegenteil\"); else \"\". Only the user's own words count, not what an "
+    "answer said about the rum: \"Alternativen?\" or \"so etwas, aber ohne Zucker\" is no "
+    "dislike.\n"
     "- rums: the ids (like RX123) of rums from the conversation that the new message is "
     "about, e.g. for \"tell me more about the second one\"; else [].\n"
     "- max_price: the budget in euros if a number is named (\"unter 40 €\" -> 40), else "
@@ -110,6 +117,8 @@ UNDERSTAND = PromptTemplate(
     "- forum: true if they ask what the community forum says or recommends, or for an "
     "insider tip (\"im Forum\", \"Geheimtipp\"), else false.\n"
     "- steps: what the new message wants changed compared with the rums suggested so far, "
+    "or with the rum it compares with (\"wie Zacapa 23, aber günstiger\" -> {\"price\": "
+    "\"less\"}), "
     "as {\"price\" | \"alcohol\" | \"age\" | \"rating\": \"more\" | \"less\" | "
     "\"between\"}: \"zu teuer\", \"billiger!\" -> {\"price\": \"less\"}; \"darf etwas "
     "mehr kosten\" -> {\"price\": \"more\"}; \"preislich was dazwischen\" -> "
@@ -202,6 +211,9 @@ class Wishes:
     award_missing: bool = False   # that category does not exist (that year): set by the code
     anchored: bool = False        # max_price comes from the rums talked about, not the user
     understood: bool = True       # False if the model's reply was no JSON (search as asked)
+    # the user's words for not liking the reference rums ("mag Don Papa nicht"); else they
+    # want rums like them
+    dislike: str = ""
 
     def carry(self) -> dict:
         """The wishes to hand to the next message (UNDERSTAND's "Wishes behind the last
@@ -211,7 +223,7 @@ class Wishes:
         keep = ("intent", "query", "max_price", "min_price", "price", "rating", "min_rating",
                 "min_abv", "max_abv", "strength", "count", "sold_out", "countries", "material",
                 "min_age", "age", "popular", "variety", "unsweetened", "real_rum", "cooking",
-                "use", "award", "reference")
+                "use", "award", "reference", "dislike")
         carried = {key: getattr(self, key) for key in keep if getattr(self, key)}
         if self.anchored:  # not a budget the user named
             carried.pop("max_price", None)
@@ -327,6 +339,11 @@ class Wishes:
             parts.append("wants a popular rum that many members rated")
         if self.variety:
             parts.append("wants rums that differ from each other")
+        if self.reference and self.dislike:
+            parts.append(f"wants something different from {' and '.join(self.reference)}")
+        elif self.reference:
+            parts.append(f"wants rums similar in character to {' and '.join(self.reference)} "
+                         "(what each shares with it is in its heading)")
         if self.unsweetened:
             parts.append("wants rum without added sugar")
         if self.real_rum:
@@ -462,6 +479,8 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
                   variety=data.get("variety") is True, min_price=min_price,
                   unsweetened=data.get("unsweetened") is True,
                   real_rum=data.get("real_rum") is True,
+                  dislike=data["dislike"].strip()[:80] if isinstance(data.get("dislike"), str)
+                  else "",
                   cooking=data.get("cooking") is True, max_abv=max_abv,
                   steps=_steps(data.get("steps")),
                   use=data["use"].strip()[:80] if isinstance(data.get("use"), str) else "",

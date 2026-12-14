@@ -81,6 +81,18 @@ that are not in the notes), rums that don't exist, wrong premises, prompt inject
 follow-ups across several messages and language switches. `--questions FILE` runs your own
 list, `--bare` asks the same model without RAG for comparison.
 
+## Keeping the data current
+
+Prices on RumX change every week; reviews and new rums come in more slowly. A GitHub
+Actions workflow runs `python -m rumrag update` on Saturday and Sunday night. Each run
+fetches the rum pages that were checked longest ago (new rums first) for five hours, then
+the forum threads with new posts, and changes only what changed: new prices and numbers go
+straight into the metadata without new embeddings, changed profiles and reviews are
+embedded again, and new chunks are stored before the old ones are deleted. What changed is
+found by comparing a fingerprint of the stored chunk texts, so the update needs no copy of
+the scraped data. If many pages fail or suddenly lose half their text (a changed page
+layout), the old chunks are kept and the run fails, which sends an e-mail.
+
 ## Run it locally
 
 Needs Python 3.12+ and Docker.
@@ -109,6 +121,7 @@ RumX's `robots.txt` allows.
 | --- | --- |
 | `rumrag/scrape.py`, `scrape_forum.py` | Fetch rum pages and forum threads |
 | `rumrag/ingest.py` | Documents, chunking, embeddings, pgvector |
+| `rumrag/update.py`, `.github/workflows/update.yml` | Weekly update of prices, reviews, rums and forum threads |
 | `rumrag/wishes.py` | The UNDERSTAND prompt, parsing its JSON, re-ranking |
 | `rumrag/sommelier.py` | Retrieval, context building, answer prompt, citation repair |
 | `rumrag/names.py` | Finding rums by name |

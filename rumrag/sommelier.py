@@ -78,9 +78,10 @@ REVIEWS = (" Back up what you say about taste with the member reviews, treat the
            "(for beginners, beginners' impressions count too), but bring up a reviewer's "
            "experience only now and then, where it matters.")
 
-# {n}: how many rums; {wishes}: what the user wants, in words (Wishes.describe)
+# {n}: how many rums ("at most 3 rums"); {wishes}: what the user wants, in words
+# (Wishes.describe)
 TASKS = {
-    "recommend": "Recommend at most {n} rums from the notes (ids starting with RX), not rums "
+    "recommend": "Recommend {n} from the notes (ids starting with RX), not rums "
                  "that only forum posts mention. Shape the answer around what they asked, not "
                  "the same pattern for every rum: say what makes each one fit, lead with the "
                  "best fit, contrast them where that helps. If a forum thread in the notes "
@@ -193,7 +194,7 @@ def _name_runs(text: str, name: str) -> list[tuple[int, int]]:
     words = {w.lower() for w in re.findall(r"\w+", name)}
     runs, current = [], []
     for m in re.finditer(r"\w+", text):
-        joined = current and re.fullmatch(r"[\s&'’.\-()#/<>+„“”\"«»]{0,4}",
+        joined = current and re.fullmatch(r"[\s&'’.\-()#/<>+„“”\"«»°º]{0,4}",
                                           text[current[-1].end():m.start()])
         if m.group().lower() in words and (joined or not current):
             current.append(m)
@@ -528,6 +529,11 @@ def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
 
 # RumX has the same pages in German under /de/ with the same slug. The scrape used the
 # English sitemap, so links follow the language of the conversation here.
+def _plain(text: str) -> str:
+    """Lower case, words only: to find a quote in a message whatever the quotes and spaces."""
+    return " ".join(re.findall(r"\w+", text.lower()))
+
+
 def _spread(scores: dict[str, float]) -> dict[str, float]:
     """Scores spread over 0..1 (the weakest 0, the best 1), as rank() does with relevance."""
     low, high = min(scores.values(), default=0.0), max(scores.values(), default=0.0)
@@ -642,6 +648,13 @@ class Sommelier:
             earlier = [text for role, text in history or [] if role == "user"]
             if not earlier or looks_german(earlier[-1]):
                 wishes.language = "German"
+        # "mag X nicht" must be the user's own words: after an answer that criticised a rum,
+        # the model read "Alternativen?" as a dislike and suggested the opposite style.
+        said = _plain(" ".join([text for role, text in history or [] if role == "user"]
+                               + [question]))
+        if wishes.dislike and _plain(wishes.dislike) not in said:
+            log.info("dislike %r is not in the user's words, ignored", wishes.dislike)
+            wishes.dislike = ""
         # A number named now wins over a step of the same kind: "pur, aber unter 28 €"
         # after a 13 € rum means up to 28 €, not "cheaper than 13 €".
         for what, keys in LIMITS.items():
@@ -649,12 +662,17 @@ class Sommelier:
                     getattr(wishes, key) and getattr(wishes, key) != (previous or {}).get(key)
                     for key in keys[:2]):
                 del wishes.steps[what]
-        # "zu teuer", "etwas mehr", "noch stärker": relative to the rums suggested last
+        # "zu teuer", "etwas mehr", "noch stärker": relative to the rums suggested last, or
+        # to the rum this message compares with ("wie Zacapa 23, aber günstiger")
         last = next((text for role, text in reversed(history or [])
                      if role == "assistant" and re.search(r"\bRX\d+\b", text)), "")
         last_refs = [ref for ref in dict.fromkeys(re.findall(r"\bRX\d+\b", last))
                      if ref in self.population.facts]
-        wishes.follow([self.population.facts[ref] for ref in last_refs])
+        compared = [refs[0] for refs in (self.names.find(name, 1) for name in wishes.reference)
+                    if refs and refs[0] in self.population.facts]
+        new_reference = wishes.reference != (previous or {}).get("reference", [])
+        wishes.follow([self.population.facts[ref] for ref in
+                       (compared if compared and new_reference else last_refs)])
         # No word about price: an alternative ("stattdessen", "so etwas wie Zacapa 23") stays
         # in the price range of the rum it replaces: the rums named as a comparison, or
         # those the last answer was about (not after recommendations: "und sonst?" there
@@ -755,9 +773,17 @@ class Sommelier:
             return llm.predict(OFF_TOPIC, history=format_history(history), question=question,
                                language=language), []
         step("search")
+        # "so etwas wie Don Papa", "nicht wie Don Papa": the rum they compare with is not
+        # wanted, and its name in the search only finds its own bottlings and rums that share
+        # a word ("Papa Rouyo"). Its character is searched on its own (see _pick, like).
+        search = wishes.query
+        if wishes.intent == "recommend" and wishes.reference:
+            words = {w.lower() for name in wishes.reference
+                     for w in re.findall(r"[^\W_]{2,}", name)} - _GENERIC
+            search = " ".join(w for w in search.split()
+                              if re.sub(r"\W", "", w).lower() not in words) or "rum"
         # embed the search query once and reuse it for every search below
-        query = QueryBundle(wishes.query,
-                            embedding=Settings.embed_model.get_query_embedding(wishes.query))
+        query = QueryBundle(search, embedding=Settings.embed_model.get_query_embedding(search))
 
         rum_filters = [_eq("kind", "rum")]
         if max_price:
@@ -797,8 +823,11 @@ class Sommelier:
             use = (QueryBundle(wishes.use,
                                embedding=Settings.embed_model.get_query_embedding(wishes.use))
                    if wishes.use else None)
+            like = (list(dict.fromkeys(refs[0] for refs in
+                                       (self.names.find(name, 1) for name in wishes.reference)
+                                       if refs))[:2] if not wishes.dislike else [])
             picked, step_up, similar = self._pick(query, rum_filters, wishes, n_rums,
-                                                  candidates, avoid, use)
+                                                  candidates, avoid, use, like)
             picked = list(dict.fromkeys(referred + picked))[:n_rums]
             step_up = step_up if step_up not in picked else None
         self.last_step_up = step_up
@@ -854,7 +883,11 @@ class Sommelier:
                                            splits),
                       history=format_history(history),
                       task=TASKS[wishes.intent].format(
-                          n=n_rums, wishes=wishes.describe(step_up, [
+                          # "4 Rums": "at most 4" let the model stop at two
+                          n=(f"{n_rums} rums, as many as they asked for (fewer only if fewer "
+                             "meet their conditions, and then say so)" if wishes.count
+                             else f"at most {n_rums} rums"),
+                          wishes=wishes.describe(step_up, [
                               (ref, self.population.price_of[ref])
                               for ref in picked + ([step_up] if step_up else [])
                               if ref in self.population.price_of])),
@@ -963,9 +996,11 @@ class Sommelier:
 
     def _pick(self, query: QueryBundle, rum_filters: list[MetadataFilter], wishes: Wishes,
               n_rums: int, candidates: int, avoid: set[str] = frozenset(),
-              use: QueryBundle | None = None) -> tuple[list[str], str | None, dict[str, str]]:
+              use: QueryBundle | None = None, like: list[str] = ()
+              ) -> tuple[list[str], str | None, dict[str, str]]:
         """Stage 1 + ranking: the rums to show, the optional "a bit more" rum, and for rums
-        found as "more like the best match" what they share with it (see _similar)."""
+        found as similar to another rum what they share with it (see _similar).
+        like: rums they want something similar to ("so etwas wie Don Papa")."""
         # k counts chunks, and a rum can have several, so ask for more to get ~20 rums
         k = candidates * 3 // 2
         # "ausgezeichnet", "Platz 3 bei den Awards bis 30 €": only the rums on the award lists
@@ -1069,15 +1104,37 @@ class Sommelier:
                 for ref, score in found.items():
                     use_score[ref] = max(use_score.get(ref, 0.0), score)
                 meta.update(found_meta)
+        # "So etwas wie Don Papa", "Alternativen?": the question names the rum, but its
+        # character is in its profile. That is searched like the use and counts like a wish.
+        like_score: dict[str, float] = {}
+        like_fields: dict[str, dict[str, str]] = {}
+        anchors: dict[str, tuple[dict[str, str], dict]] = {}
+        for anchor in like:
+            own, anchor_meta, bundle = self._character(anchor, query)
+            if not bundle:
+                continue
+            anchors[anchor] = own, anchor_meta
+            for filters in [rum_filters] + ([rum_filters + extra] if extra else []):
+                for hit in self._search(bundle, filters + [_eq("part", "profile")], 40):
+                    ref = hit.node.metadata["ref"]
+                    like_score[ref] = max(like_score.get(ref, 0.0), hit.score or 0.0)
+                    meta.setdefault(ref, hit.node.metadata)
+                    like_fields.setdefault(ref, {}).update(
+                        {k: v for k, v in _fields(hit.node.get_content()).items()
+                         if k not in like_fields.get(ref, {})})
         for ref in avoid:
             relevance.pop(ref, None)
             use_score.pop(ref, None)
-        # rums found only for the use count as the weakest match with the question
+            like_score.pop(ref, None)
+        # rums found only for the use or the likeness count as the weakest match with the
+        # question
         floor = min(relevance.values(), default=0.0)
-        for ref in use_score:
+        for ref in list(use_score) + list(like_score):
             relevance.setdefault(ref, floor)
         use_fit = _spread(use_score)
         fits = dict(use_fit)
+        for ref, fit_ in _spread(like_score).items():
+            fits[ref] = fits.get(ref, 0.0) + fit_
         if places:
             # every rum on the list, also those the search did not bring up
             missing = sorted(set(places) - set(relevance) - set(avoid))
@@ -1096,6 +1153,17 @@ class Sommelier:
                     fits[ref] = fits.get(ref, 0.0) + fit_
         picked, step_up = rank(relevance, meta, wishes, n_rums, self.population, fits,
                                listed=bool(places) and ranked)
+        if anchors:
+            notes = {}
+            for ref in picked + ([step_up] if step_up else []):
+                if ref not in like_score:
+                    continue
+                anchor, (own, anchor_meta) = next(iter(anchors.items()))
+                shared = _shared(own, anchor_meta, like_fields.get(ref, {}), meta[ref])
+                if shared:  # else the heading would claim a likeness it cannot show
+                    notes[ref] = (f"{anchor_meta.get('name', anchor)} [{anchor}]: "
+                                  + "; ".join(shared))
+            return picked, step_up, notes
         # "More like this": for "Rumkugeln" only Stroh 80 is talked about in connection with
         # baking, so the other picks match the question only weakly and the answer would
         # leave them out. Their places go to the rums most similar in character to the best
@@ -1117,6 +1185,19 @@ class Sommelier:
         picked = keep + alike + weak[:len(weak) - len(alike)]
         return picked, (step_up if step_up not in picked else None), similar
 
+    def _character(self, ref: str, query: QueryBundle
+                   ) -> tuple[dict[str, str], dict, QueryBundle | None]:
+        """A rum's character fields (style, strength, aromas, what members note; not its
+        name or maker), its metadata, and those fields as a query to find similar rums."""
+        chunks = self._search(query, [_eq("ref", ref), _eq("part", "profile")], 3)
+        own = _fields("\n".join(n.node.get_content() for n in
+                                sorted(chunks, key=lambda n: n.node.start_char_idx or 0)))
+        if not own:
+            return {}, {}, None
+        text = "\n".join(f"{k}: {v}" for k, v in own.items())
+        return own, chunks[0].node.metadata, QueryBundle(
+            text, embedding=Settings.embed_model.get_query_embedding(text))
+
     def _similar(self, anchor: str, anchor_meta: dict, query: QueryBundle,
                  rum_filters: list[MetadataFilter], extra: list[MetadataFilter],
                  wishes: Wishes, n: int, exclude: set[str]) -> tuple[list[str], dict[str, str]]:
@@ -1124,13 +1205,9 @@ class Sommelier:
         (style, strength, aromas, what members note) are embedded and searched among the
         other profiles, within the same filters and wishes. Returns them and, per rum, what
         it shares with the anchor ("Stroh 80 [RX1570]: also 80 % alcohol, both: caramel")."""
-        chunks = self._search(query, [_eq("ref", anchor), _eq("part", "profile")], 3)
-        own = _fields("\n".join(n.node.get_content() for n in
-                                sorted(chunks, key=lambda n: n.node.start_char_idx or 0)))
-        if not own:
+        own, _, like = self._character(anchor, query)
+        if not like:
             return [], {}
-        text = "\n".join(f"{k}: {v}" for k, v in own.items())
-        like = QueryBundle(text, embedding=Settings.embed_model.get_query_embedding(text))
         profile = [_eq("part", "profile")]
         hits = self._search(like, rum_filters + extra + profile, 40)
         if extra and len({h.node.metadata["ref"] for h in hits} - exclude - {anchor}) < n:

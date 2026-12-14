@@ -114,6 +114,19 @@ def format_posts(posts: list[dict]) -> list[str]:
     return out
 
 
+def thread_record(topic: dict, category: str, posts: list[dict]) -> dict:
+    """One thread -> one record (a line of data/forum.jsonl)."""
+    rxids = sorted(set(RUM_LINK.findall(" ".join(p.get("cooked") or "" for p in posts))))
+    return {
+        "id": topic["id"],
+        "title": topic["title"],
+        "category": category.split("/")[0],
+        "url": f"{BASE}/t/{topic['slug']}/{topic['id']}",
+        "rxids": [f"RX{i}" for i in rxids],
+        "posts": format_posts(posts),
+    }
+
+
 def scrape_forum(delay: float = 1.5) -> None:
     OUT.parent.mkdir(exist_ok=True)
     done = {json.loads(line)["id"] for line in OUT.open()} if OUT.exists() else set()
@@ -126,14 +139,6 @@ def scrape_forum(delay: float = 1.5) -> None:
                 posts = all_posts(client, t["id"], delay)
                 if not posts:
                     continue  # failed; not written, so the next run retries it
-                rxids = sorted(set(re.findall(r"rumx\.com/\w\w/rums/(\d+)/", " ".join(p.get("cooked") or "" for p in posts))))
-                f.write(json.dumps({
-                    "id": t["id"],
-                    "title": t["title"],
-                    "category": cat.split("/")[0],
-                    "url": f"{BASE}/t/{t['slug']}/{t['id']}",
-                    "rxids": [f"RX{i}" for i in rxids],
-                    "posts": format_posts(posts),
-                }, ensure_ascii=False) + "\n")
+                f.write(json.dumps(thread_record(t, cat, posts), ensure_ascii=False) + "\n")
                 f.flush()
                 time.sleep(delay)

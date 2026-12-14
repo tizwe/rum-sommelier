@@ -1,4 +1,4 @@
-"""CLI: python -m rumrag {scrape,scrape-forum,ingest,backfill,ask,probe}"""
+"""CLI: python -m rumrag {scrape,scrape-forum,ingest,backfill,update,ask,probe}"""
 import argparse
 
 
@@ -15,6 +15,13 @@ def main() -> None:
     sub.add_parser("ingest", help="chunk, embed and store in Postgres")
     sub.add_parser("backfill", help="add age, ratings, base material and alcohol content to an "
                                     "older database (no re-ingest)")
+    u = sub.add_parser("update", help="bring the database up to date with RumX: prices, "
+                                      "reviews, new rums, forum threads (no re-ingest)")
+    u.add_argument("--hours", type=float, default=5.0,
+                   help="start no new page after this long; the next run continues")
+    u.add_argument("--delay", type=float, default=2.0)
+    u.add_argument("--limit", type=int, help="at most this many rum pages (to try it out)")
+    u.add_argument("--no-forum", action="store_true")
     a = sub.add_parser("ask", help="ask the sommelier from the terminal")
     a.add_argument("question")
     # Hard filters, to test the retrieval. Normally the sommelier reads budget and wishes
@@ -50,6 +57,9 @@ def main() -> None:
     elif args.cmd == "backfill":
         from .ingest import backfill
         backfill()
+    elif args.cmd == "update":
+        from .update import update
+        update(args.hours, args.delay, args.limit, forum=not args.no_forum)
     elif args.cmd == "probe":
         from .probe import probe
         only = [int(n) for n in args.only.split(",")] if args.only else None

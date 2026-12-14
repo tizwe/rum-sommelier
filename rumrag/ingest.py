@@ -255,21 +255,29 @@ def backfill() -> None:
     """Add the numbers (alcohol content, age, number of ratings, base material, sugar, spirit
     drink, spiced; see numbers()) to an existing database, from data/rums.jsonl. They are
     not part of the embedded text, so the vectors stay valid and no new ingest (with hours
-    of embedding) is needed.
-    LlamaIndex keeps the metadata twice per chunk: as columns of the JSON (for filters) and
-    inside the stored node "_node_content" (what it rebuilds the node from), so both get them.
-    Running it again changes nothing."""
-    from sqlalchemy import text
+    of embedding) is needed. Running it again changes nothing."""
     from .setup import engine
     rows = {}
     for line in open(config.DATA):
         r = json.loads(line)
-        rows[r["rxid"]] = {"ref": r["rxid"], "meta": json.dumps(numbers(r))}
+        rows[r["rxid"]] = numbers(r)
+    with engine().begin() as conn:  # one transaction: all rows or none
+        changed = set_metadata(conn, rows)
+    print(f"{', '.join(NUMBERS)} added to {changed} chunks")
+
+
+def set_metadata(conn, rows: dict[str, dict]) -> int:
+    """Write metadata values (rum id -> {key: value}) into all chunks of these rums, without
+    touching their text or vectors. Returns the number of chunks changed.
+    LlamaIndex keeps the metadata twice per chunk: as columns of the JSON (for filters) and
+    inside the stored node "_node_content" (what it rebuilds the node from), so both get them,
+    and the numbers are kept out of the embedded and the LLM text there too."""
+    from sqlalchemy import text
     table = f"data_{config.TABLE}"
     update = text(f"""
         WITH n AS (
             SELECT d.id, b.meta::jsonb AS meta, (d.metadata_->>'_node_content')::jsonb AS node
-            FROM {table} d JOIN backfill b ON d.metadata_->>'ref' = b.ref
+            FROM {table} d JOIN new_metadata b ON d.metadata_->>'ref' = b.ref
             WHERE d.metadata_->>'kind' = 'rum')
         UPDATE {table} d
         SET metadata_ = (
@@ -286,10 +294,10 @@ def backfill() -> None:
         )::json
         FROM n
         WHERE d.id = n.id""")
-    with engine().begin() as conn:  # one transaction: all rows or none
-        conn.execute(text("CREATE TEMP TABLE backfill (ref text PRIMARY KEY, meta text) "
-                          "ON COMMIT DROP"))
-        conn.execute(text("INSERT INTO backfill VALUES (:ref, :meta)"), list(rows.values()))
-        changed = conn.execute(update, {"embed": json.dumps(NUMBERS),
-                                        "llm": json.dumps(HIDDEN_FROM_LLM)}).rowcount
-    print(f"{', '.join(NUMBERS)} added to {changed} chunks")
+    conn.execute(text("CREATE TEMP TABLE new_metadata (ref text PRIMARY KEY, meta text)"))
+    conn.execute(text("INSERT INTO new_metadata VALUES (:ref, :meta)"),
+                 [{"ref": ref, "meta": json.dumps(meta)} for ref, meta in rows.items()])
+    changed = conn.execute(update, {"embed": json.dumps(NUMBERS),
+                                    "llm": json.dumps(HIDDEN_FROM_LLM)}).rowcount
+    conn.execute(text("DROP TABLE new_metadata"))
+    return changed
