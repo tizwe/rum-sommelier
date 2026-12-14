@@ -31,7 +31,7 @@ LABELS = {"ollama": "Lokal (Ollama)", "anthropic": "Claude", "openai": "ChatGPT"
 KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GOOGLE_API_KEY"}
 # Budget and wishes go into the message itself; the sommelier reads them from there.
 EXAMPLES = ["Süß und weich für Einsteiger, um die 30 €", "Funky Jamaica-Rum für einen Mai Tai",
-            "Ein Community-Liebling mit mindestens 8,0 Punkten"]
+            "Was halten Kenner vom Don Papa?"]
 # Guards for the hosted demo, where questions run on the app owner's keys:
 MAX_QUESTION = 500  # characters per question; a pasted essay would cost as much as 20 questions
 DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "150"))  # questions per day on those keys, all visitors
