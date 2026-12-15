@@ -548,6 +548,16 @@ class Population:
         return ((0.01, self.quantile(self.prices, CHEAP)) if wish == "low"
                 else (self.quantile(self.prices, DEAR), float("inf")))
 
+    def rating_range(self, wish: str | None) -> tuple[float, float] | None:
+        """"badly rated" = the bottom quarter of all rated rums with an offer (up to about
+        7.2/10). Without it, "schlechte Rums über 80 €" found the best text matches (reviews
+        that grumble about the price of an 8/10 Zacapa) instead of the badly rated ones.
+        Only for "low": a wish for good ratings is met by the ranking alone, and a strict top
+        range would leave a gift under 30 € with nothing."""
+        if wish != "low" or not self.rated:
+            return None
+        return 0.1, self.quantile(sorted(r for _, r in self.rated), POOR_BELOW)
+
     def abv_range(self, wish: str | None) -> tuple[float, float] | None:
         """"strong" = the strongest quarter of all rums, "light" = the lightest quarter."""
         if not (wish and self.abvs):
@@ -697,6 +707,8 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
                    if not (meta[r].get("spirit_drink") or meta[r].get("spiced"))] or ordered
     if w.min_price:
         ordered = [r for r in ordered if price[r] >= w.min_price] or ordered
+    if w.rating == "low" and not (w.min_rating or w.max_rating):  # see Population.rating_range
+        ordered = [r for r in ordered if 0 < rating[r] <= poor_rating] or ordered
     # "günstig", "stark" without a number: rums in that range come first, if there are any
     # (the candidate search looked for them too); the order within comes from the score
     cheap = None if (w.max_price or w.min_price) else pop.price_range(w.price)

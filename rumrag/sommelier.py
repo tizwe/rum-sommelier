@@ -1086,13 +1086,16 @@ class Sommelier:
             extra.append(_eq("material", wishes.material))
         if wishes.unsweetened:
             extra.append(_eq("sugar", "unsweetened"))
-        # "cheap", "strong" without a number: also look among the cheapest / strongest rums
-        # of all, so a search for strong rums is not left with expensive bottlings only
+        # "cheap", "strong", "badly rated" without a number: also look among the cheapest /
+        # strongest / worst rated rums of all, so a search for strong rums is not left with
+        # expensive bottlings only
         cheap = (None if wishes.max_price or wishes.min_price
                  else self.population.price_range(wishes.price))
         strong = (None if wishes.min_abv or wishes.max_abv
                   else self.population.abv_range(wishes.strength))
-        for key, bounds in (("price_eur", cheap), ("abv", strong)):
+        poor = (None if wishes.min_rating or wishes.max_rating
+                else self.population.rating_range(wishes.rating))
+        for key, bounds in (("price_eur", cheap), ("abv", strong), ("rating", poor)):
             if bounds:
                 extra.append(MetadataFilter(key=key, value=bounds[0], operator=FilterOperator.GTE))
                 if bounds[1] != float("inf"):  # "expensive" has no upper end (SQL knows no inf)
