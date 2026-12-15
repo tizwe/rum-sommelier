@@ -162,10 +162,12 @@ UNDERSTAND = PromptTemplate(
     "- superlative: if they ask for the most or least of something among ALL rums, \"der "
     "beste\", \"bestbewertete\", \"stärkste\", \"älteste\", \"teuerste\", \"billigste Rum\" "
     "(also with conditions: \"der stärkste aus Jamaika\"), as {\"by\": \"rating\" | "
-    "\"alcohol\" | \"age\" | \"price\" | \"experts\", \"way\": \"max\" | \"min\"}; \"der "
+    "\"alcohol\" | \"age\" | \"price\" | \"experts\" | \"value\", \"way\": \"max\" | \"min\"}; \"der "
     "schlechteste\" -> {\"by\": \"rating\", \"way\": \"min\"}; \"experts\" for where "
     "experts and beginners disagree most (\"Experten lieben ihn, Einsteiger nicht\" -> "
-    "{\"by\": \"experts\", \"way\": \"max\"}, the other way round \"min\"). Not for \"a good rum\" or \"the best rum for "
+    "{\"by\": \"experts\", \"way\": \"max\"}, the other way round \"min\"); \"value\" for "
+    "value for money (\"Preis-Leistungs-Sieger\" -> \"max\", \"überteuert\", \"ihr Geld nicht "
+    "wert\" -> \"min\", both in one question -> \"both\"). Not for \"a good rum\" or \"the best rum for "
     "a Mai Tai\" (a recommendation, not a ranking of all rums); else null.\n"
     "- note_by: if they ask which country or distillery is known for a tasting note or "
     "tastes most of it (\"Welches Land ist für Bleistift bekannt?\", \"welche Brennerei "
@@ -471,6 +473,17 @@ class Wishes:
                          "that ranking over ALL rums with at least 3 reviews from each, in "
                          "order (the averages and numbers of reviews are in the headings; "
                          "always say how many reviews stand behind them)")
+        elif self.superlative.get("by") == "value":
+            parts.append("asks which rums are "
+                         + {"max": "worth their money", "min": "not worth their money",
+                            "both": "worth their money and which are not"}[self.superlative["way"]]
+                         + ": these rums come from a ranking of ALL rums with at least "
+                         f"{MIN_RATINGS} ratings by how their rating compares with rums at a "
+                         "similar price"
+                         + {"max": ", best deals first", "min": ", worst deals first",
+                            "both": ", the best and the worst deals in turn: present them as two "
+                                    "groups"}[self.superlative["way"]]
+                         + ". Each heading says how it compares")
         elif self.superlative:
             most = {("rating", "max"): "best rated", ("rating", "min"): "worst rated",
                     ("alcohol", "max"): "strongest", ("alcohol", "min"): "weakest",
@@ -648,7 +661,7 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
                   if isinstance(data.get("unhandled"), str) else "")
 
 
-SUPERLATIVE_BY = ("rating", "alcohol", "age", "price", "experts")
+SUPERLATIVE_BY = ("rating", "alcohol", "age", "price", "experts", "value")
 
 
 def _note_by(raw) -> list[dict]:
@@ -668,7 +681,8 @@ def _note_by(raw) -> list[dict]:
 
 def _superlative(raw) -> dict[str, str]:
     if not (isinstance(raw, dict) and raw.get("by") in SUPERLATIVE_BY
-            and raw.get("way") in ("max", "min")):
+            and (raw.get("way") in ("max", "min")
+                 or raw.get("by") == "value" and raw.get("way") == "both")):
         return {}
     return {"by": raw["by"], "way": raw["way"]}
 
@@ -708,14 +722,21 @@ class Population:
         share rated lower, and that price band. "Good for the money" is a comparison with
         thousands of rums the model never sees, so the code makes it. None if unknown or
         fewer than 20 rums to compare with."""
-        if not (price and rating and self.rated):
-            return None
-        low, high = price * 0.8, price * 1.25
-        start = bisect_left(self.rated, (low, -1.0))
-        band = [r for p, r in self.rated[start:] if p <= high]
+        band = self.band(price) if price and rating else []
         if len(band) < 20:
             return None
-        return sum(r < rating for r in band) / len(band), low, high
+        return sum(r < rating for r in band) / len(band), price * 0.8, price * 1.25
+
+    def band(self, price: float) -> list[float]:
+        """The ratings of the rums at a similar price (80 % to 125 % of it), sorted."""
+        start = bisect_left(self.rated, (price * 0.8, -1.0))
+        return sorted(r for p, r in self.rated[start:] if p <= price * 1.25)
+
+    def gap(self, price: float, rating: float) -> float | None:
+        """How many points the rating is above (or below) the typical rating at its price:
+        the median of the rums at a similar price. None if fewer than 20 to compare with."""
+        band = self.band(price) if price and rating else []
+        return rating - band[len(band) // 2] if len(band) >= 20 else None
 
     def quantile(self, values: list[float], q: float) -> float | None:
         return values[int(q * (len(values) - 1))] if values else None

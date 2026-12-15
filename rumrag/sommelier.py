@@ -12,6 +12,7 @@ Related forum threads come on top, then the LLM writes a recommendation that cit
 import functools
 import json
 import logging
+from math import log2
 import time
 from nltk.stem.snowball import SnowballStemmer
 import re
@@ -30,7 +31,7 @@ from .awards import PLACES, WINNERS, Awards
 from .names import NameIndex, words
 from . import config
 from .setup import engine, load_index, make_llm
-from .wishes import (ANCHOR, LIMITS, MIN_RATINGS, RUM_MIN_ABV, STEP_UP, Population, Wishes, format_history,
+from .wishes import (ANCHOR, LIMITS, MIN_RATINGS, NORMAL_PRICE, RUM_MIN_ABV, STEP_UP, Population, Wishes, format_history,
                      looks_german, parse_wishes, rank, understand_prompt)
 
 log = logging.getLogger("rum-sommelier")
@@ -343,6 +344,9 @@ def bold_names(answer: str, names: dict[str, str]) -> str:
     Models bold names in some answers and not in others, so the same rum looked
     highlighted in one answer and plain in the next. Run after place_citations, which puts
     each id right behind its name."""
+    # "**Bielle Blanc [RX139]**": the id inside the emphasis, where the app cannot turn the
+    # name into a link; it goes behind it
+    answer = re.sub(r"(\*\*|\*|_)([^*_\n]+?)\s*\[(RX\d+)\]\1", r"\1\2\1 [\3]", answer)
     for ref, name in names.items():
         m = re.search(rf"\[{ref}\](?!\()", answer)
         if not m:
@@ -539,6 +543,11 @@ def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
             if value and value[0] >= 0.9:
                 facts.append(f"better rated than {value[0]:.0%} of rums at a similar price "
                              f"({value[1]:.0f} to {value[2]:.0f} €)")
+            elif value and value[0] <= 0.1:
+                typical = m["rating"] - population.gap(m["price_eur"], m["rating"])
+                facts.append(f"poor value: rums at a similar price ({value[1]:.0f} to "
+                             f"{value[2]:.0f} €) are typically rated {typical:.1f}/10, only "
+                             f"{value[0]:.0%} of them lower")
             awards = next((line[len("Awards: "):] for text in g["profile"]
                            for line in text.splitlines() if line.startswith("Awards: ")), None)
             if awards:
@@ -932,6 +941,8 @@ class Sommelier:
         language = wishes.language or "the same language as the request"
         if wishes.intent == "recommend" and wishes.count:
             n_rums = wishes.count  # "a flight of four"
+        elif wishes.superlative.get("way") == "both":
+            n_rums = 4  # two good deals and two bad ones
         if ((wishes.superlative or wishes.note_by or wishes.levels_by) and wishes.intent in ("about", "question")
                 and not wishes.names):
             wishes.intent = "recommend"  # "Was ist der stärkste Rum?" asks for rums
@@ -1285,6 +1296,8 @@ class Sommelier:
         by, way = wishes.superlative["by"], wishes.superlative["way"]
         m = lambda k: f"coalesce((metadata_->>'{k}')::float, 0)"  # noqa: E731
         where = ["metadata_->>'kind' = 'rum'", "metadata_->>'part' = 'profile'"]
+        if by == "value":
+            return self._value_ranking(wishes, avoid, only)
         if by == "experts":
             # how much more experts like it than beginners, shrunk when few reviews stand
             # behind it: 3 against 3 counts half, 20 against 20 nearly in full
@@ -1341,6 +1354,54 @@ class Sommelier:
                 f"ORDER BY {metric} {order}, {m('ratings')} DESC LIMIT :n"),
                 {**params, "n": PLACES * 3}).all()
         return list(dict.fromkeys(ref for ref, in rows))[:PLACES]
+
+    def _value_ranking(self, wishes: Wishes, avoid: set[str],
+                       only: set[str] | None = None) -> list[str]:
+        """Rums by value for money, over all rated rums on offer with at least MIN_RATINGS
+        ratings. The best deals: most points above the typical rating at their price
+        (Population.gap), so a 21 € rum at 8.0 where 6.6 is usual. The worst: points below
+        it, weighted more the dearer the rum (one step for each doubling of the price), so
+        a 393 € rum at 5.8 where 8.5 is usual comes before an 18 € one at 3.4 and before a
+        3,000 € one at 8.7 where 9.0 is usual ("teure Flops", "überteuert").
+        "both" alternates best and worst."""
+        from sqlalchemy import text
+        where = ["metadata_->>'kind' = 'rum'", "metadata_->>'part' = 'profile'",
+                 "(metadata_->>'price_eur')::float > 0", "(metadata_->>'rating')::float > 0",
+                 "coalesce((metadata_->>'ratings')::float, 0) >= :min_ratings"]
+        params: dict = {"min_ratings": MIN_RATINGS}
+        for key, values, negate in (("country", wishes.countries, False),
+                                    ("country", wishes.not_countries, True),
+                                    ("ref", sorted(only or ()), False),
+                                    ("ref", sorted(avoid), True)):
+            if values:
+                name = f"{key}_{'not' if negate else 'in'}"
+                where.append(f"{'NOT ' if negate else ''}(metadata_->>'{key}' = ANY(:{name}))")
+                params[name] = list(values)
+        for key, low, high in (("price_eur", wishes.min_price, wishes.max_price),
+                               ("abv", wishes.min_abv, wishes.max_abv)):
+            if low:
+                where.append(f"(metadata_->>'{key}')::float >= :{key}_low")
+                params[f"{key}_low"] = low
+            if high:
+                where.append(f"(metadata_->>'{key}')::float <= :{key}_high")
+                params[f"{key}_high"] = high
+        with self.index.vector_store._engine.connect() as conn:
+            rows = conn.execute(text(
+                "SELECT DISTINCT metadata_->>'ref', (metadata_->>'price_eur')::float, "
+                "(metadata_->>'rating')::float, (metadata_->>'ratings')::float "
+                f"FROM data_{config.TABLE} WHERE {' AND '.join(where)}"), params).all()
+        scored = []
+        for ref, price, rating, ratings in rows:
+            gap = self.population.gap(price, rating)
+            if gap is not None:
+                scored.append((gap, price, ratings, ref))
+        best = [ref for *_, ref in sorted(scored, key=lambda s: (-s[0], -s[2]))]
+        worst = [ref for *_, ref in sorted((s for s in scored if s[0] < 0),
+                                           key=lambda s: s[0] * log2(1 + s[1] / NORMAL_PRICE))]
+        way = wishes.superlative["way"]
+        order = (best if way == "max" else worst if way == "min"
+                 else [ref for pair in zip(best, worst) for ref in pair])
+        return list(dict.fromkeys(order))[:PLACES]
 
     @staticmethod
     def _common() -> frozenset[str]:
