@@ -407,8 +407,24 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
 [data-testid="stBottomBlockContainer"] {{ max-width: 800px; }}
 [data-testid="stMainBlockContainer"] {{ padding-top: 2.1rem; padding-bottom: 3rem; }}
 [data-testid="stBottomBlockContainer"] {{
-    background: linear-gradient(to top, #1C2E30 78%, rgba(28, 46, 48, 0)) !important;
+    position: relative;
+    background: transparent !important;
     padding-bottom: 2.65rem !important;
+}}
+[data-testid="stBottomBlockContainer"]::before {{
+    content: "";
+    position: absolute;
+    inset: -28px -72px 0 -72px;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(
+        ellipse 50% 96% at 50% 100%,
+        #1C2E30 0%,
+        #1C2E30 60%,
+        rgba(28, 46, 48, 0.72) 78%,
+        rgba(28, 46, 48, 0.24) 90%,
+        rgba(28, 46, 48, 0) 100%
+    );
 }}
 
 /* Chat input styled in RumX pine-petrol & warm amber */
@@ -1194,7 +1210,8 @@ with st.sidebar:
     # Ollama only where it runs (on your own computer, not on the hosted demo)
     providers = [p for p in LABELS if p != "ollama" or ollama_models()]
     default = providers.index(config.LLM_PROVIDER) if config.LLM_PROVIDER in providers else 0
-    provider = st.selectbox(T["provider"], providers, index=default, format_func=LABELS.get)
+    provider = st.selectbox(T["provider"], providers, index=default,
+                            format_func=LABELS.get, filter_mode=None)
     api_key = ""
     if provider != "ollama":
         in_env = bool(os.getenv(KEY_ENV[provider]))
@@ -1203,7 +1220,8 @@ with st.sidebar:
                                 else T["api_key_missing"].format(env=KEY_ENV[provider]),
                                 help=T["api_key_help"])
     options, default_model = model_options(provider, api_key)
-    model = st.selectbox(T["model"], options, index=default_model, key=f"model_{provider}")
+    model = st.selectbox(T["model"], options, index=default_model,
+                         key=f"model_{provider}", filter_mode=None)
     if provider == "ollama":
         st.caption(T["ollama_caption"])
     st.markdown(SIDEBAR_VIGNETTE_HTML, unsafe_allow_html=True)
