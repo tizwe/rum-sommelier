@@ -519,7 +519,15 @@ def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
             if m.get("sugar"):  # "unsweetened" / "sweetened", as RumX tags it
                 facts.append(m["sugar"])
             if m.get("spirit_drink"):
-                facts.append("spirit drink on a rum base (not rum by EU law)")
+                # The EU has several reasons (over 20 g/l sugar, added or from a sweet cask;
+                # flavouring; under 37.5 %). Without the one that applies, the model names
+                # one as fact ("über 20 Gramm Zucker"); RumX does not record it.
+                why = [reason for reason, applies in (
+                    ("under 37.5 % alcohol", 0 < (m.get("abv") or 0) < RUM_MIN_ABV),
+                    ("flavoured", m.get("spiced")),
+                    ("RumX tags it sweetened", m.get("sugar") == "sweetened")) if applies]
+                facts.append("spirit drink on a rum base (not rum by EU law; "
+                             + (", ".join(why) if why else "RumX does not say why") + ")")
             elif m.get("spiced"):
                 facts.append("spiced rum")
             # What makes a rum stand out goes into the heading: deep in the profile an
