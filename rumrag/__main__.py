@@ -1,4 +1,4 @@
-"""CLI: python -m rumrag {scrape,scrape-forum,ingest,backfill,update,ask,probe}"""
+"""CLI: python -m rumrag {scrape,scrape-forum,ingest,backfill,update,ask,probe,feedback}"""
 import argparse
 
 
@@ -45,6 +45,8 @@ def main() -> None:
                    "for a small model (wishes.PATCHES), to test a stronger one")
     p.add_argument("--bare", action="store_true", help="ask the model alone, without database "
                    "and prompt, to compare the same model with and without RAG")
+    fb = sub.add_parser("feedback", help="print what visitors of the app sent as feedback")
+    fb.add_argument("--days", type=int, default=30)
     args = ap.parse_args()
 
     if args.cmd == "scrape":
@@ -62,6 +64,9 @@ def main() -> None:
     elif args.cmd == "update":
         from .update import update
         update(args.hours, args.delay, args.limit, forum=not args.no_forum)
+    elif args.cmd == "feedback":
+        from .feedback import show
+        show(args.days)
     elif args.cmd == "probe":
         from .probe import probe
         only = [int(n) for n in args.only.split(",")] if args.only else None
