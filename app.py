@@ -324,6 +324,13 @@ section[data-testid="stSidebar"] {{
     border-right: 1px solid rgba(246, 241, 232, 0.12);
     z-index: 20;
 }}
+[data-testid="stSidebarUserContent"] {{
+    padding-top: 0.75rem !important;
+    padding-bottom: 1rem !important;
+}}
+section[data-testid="stSidebar"] hr {{
+    margin: 0.75rem 0 !important;
+}}
 div:has(> [data-testid="stSidebarResizeHandle"]),
 [data-testid="stSidebarResizeHandle"] {{
     display: none !important;
