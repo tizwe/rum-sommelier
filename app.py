@@ -343,9 +343,8 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
     background-color: #1C2E30;
     background-image:
         url("{CANVAS_GRAIN}"),
-        radial-gradient(ellipse 68% 52% at 50% 24%, rgba(235, 160, 72, 0.10) 0%, transparent 66%),
-        radial-gradient(ellipse 85% 65% at 50% 100%, rgba(16, 28, 30, 0.36) 0%, transparent 72%);
-    background-repeat: repeat, no-repeat, no-repeat;
+        radial-gradient(ellipse 68% 52% at 50% 24%, rgba(235, 160, 72, 0.10) 0%, transparent 66%);
+    background-repeat: repeat, no-repeat;
     background-attachment: fixed;
 }}
 /* Continuous vertical oil-painted margins strictly outside the centered reading column */
