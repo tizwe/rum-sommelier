@@ -881,7 +881,9 @@ class Sommelier:
             progress: Callable[[str], None] | None = None, previous: dict | None = None,
             understood: dict | None = None,
             understand_llm: LLM | None = None,
-            on_text: Callable[[str], None] | None = None) -> tuple[str, list[Source]]:
+            on_text: Callable[[str], None] | None = None,
+            on_names: Callable[[dict[str, tuple[str, str]]], None] | None = None
+            ) -> tuple[str, list[Source]]:
         """history: the conversation so far as (role, text) pairs, role "user" or "assistant".
         previous: the wishes behind the last answer, as `understood` returned them then, so a
         follow-up ("zu teuer", "und stärker?") keeps the budget, the use and the rest.
@@ -899,7 +901,9 @@ class Sommelier:
         progress: called with "understand", "search", "context" and "answer" as each step
         starts (see _timed, which always passes one).
         on_text: called with the answer so far while the model writes it, raw (ids not yet
-        checked); a second try (see below) starts again from the beginning."""
+        checked); a second try (see below) starts again from the beginning.
+        on_names: called before the answer is written with the rums in the notes, id ->
+        (name, link), so a live answer can show their names as links while it comes in."""
         step = progress
         if llm is None:
             self._llm = self._llm or make_llm()
@@ -1098,6 +1102,10 @@ class Sommelier:
             profile = self._search(query, [_eq("ref", ref), _eq("part", "profile")], 2)
             nodes += sorted(profile, key=lambda n: n.node.start_char_idx or 0)
         self.last_context = nodes  # what the LLM got to see, for `ask --show-context`
+        if on_names:
+            on_names({n.node.metadata["ref"]: (n.node.metadata["name"],
+                                               _localized(n.node.metadata["url"], language))
+                      for n in nodes if n.node.metadata["kind"] == "rum"})
         step("answer")
         similar = {ref: note for ref, note in similar.items() if ref in picked}
         self.last_similar = similar
