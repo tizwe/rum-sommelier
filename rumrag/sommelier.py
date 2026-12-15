@@ -145,10 +145,11 @@ def fix_citations(answer: str, refs: set[str]) -> str:
         rest = re.sub(rf"{_ID}|[\s,;]|\b(and|und)\b", "", inner, flags=re.I)
         if rest:
             # "[RX5701 - actually RX822]", "[RX1268 bzw. RX11429]": the model corrected
-            # itself inside the bracket. The full ids count and the words go; an id cited
-            # before is dropped below (once), so the correction usually stays alone.
+            # itself inside the bracket, also at length ("[RX10596 wird nicht verglichen, aber
+            # RX670 ist gemeint]"). The full ids count and the words go; an id cited before is
+            # dropped below (once), so the correction usually stays alone.
             tokens = re.findall(r"\b(?:RX|F)\s?\d+\b", inner, flags=re.I)
-            if not tokens or len(rest) > 30:
+            if not tokens:
                 return m.group(0)  # something else than ids inside
         ids = []
         for token in tokens:
