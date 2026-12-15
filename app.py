@@ -398,6 +398,17 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
     position: relative;
     z-index: 1;
 }}
+#stMain:focus-visible::before,
+[data-testid="stAppScrollToBottomContainer"]:focus-visible::before {{
+    content: none !important;
+    box-shadow: none !important;
+}}
+#stMain:focus,
+#stMain:focus-visible,
+[data-testid="stAppScrollToBottomContainer"]:focus,
+[data-testid="stAppScrollToBottomContainer"]:focus-visible {{
+    outline: none !important;
+}}
 [data-testid="stBottom"] {{
     overflow-x: clip;
 }}
@@ -929,32 +940,64 @@ def numbers(answer: str) -> dict[str, int]:
     return order
 
 
+# A rum's name in bold (or italics) right before its id: the name itself becomes the link
+NAMED = re.compile(r"(\*\*|\*|_)([^*_\n]+?)\1\s?\[(RX\d+)\](?!\()")
+
+
 def render(answer: str, sources) -> str:
-    """The answer as shown: "[RX43, RX7]" becomes small linked numbers ¹ ² whose tooltip names
-    the rum. The stored text keeps the ids, the model reads them in the next question."""
-    by_ref = {s.ref: s for s in sources or []}
-    order = numbers(answer)
+    """The answer as shown: a rum's name before its id ("**Stroh 80** [RX1570]", see
+    sommelier.bold_names) becomes a link to its RumX page, the id disappears. Other ids (a
+    forum thread at the end of a sentence, a rum cited without its name) become small linked
+    numbers ¹ ² with the name as tooltip, numbered like the sources below. The stored text
+    keeps the ids, the model reads them in the next question."""
+    by_ref = {s.ref: (s.name, s.url) for s in sources or []}
+    order = numbered(answer)
 
     def link(m: re.Match) -> str:
         parts = []
         for ref in (r.strip() for r in m.group(1).split(",")):
             if ref in by_ref:
-                s = by_ref[ref]
-                title = s.name.replace('"', "'")
-                parts.append(f'[{str(order[ref]).translate(SUPERSCRIPT)}]({s.url} "{title}")')
+                parts.append(f"[{str(order[ref]).translate(SUPERSCRIPT)}]{_target(*by_ref[ref])}")
         return "\u2009".join(parts)  # thin space: ¹ ² and not ¹²
 
-    return CITATION.sub(link, answer.replace("$", "\\$"))  # "$" would start a formula
+    text = _link_names(answer.replace("$", "\\$"), by_ref)  # "$" would start a formula
+    return CITATION.sub(link, text)
 
 
-def streamed(text: str) -> str:
-    """An answer while the model is still writing it: ids as plain small numbers (the links
-    need the sources, which come with the finished answer), an unfinished "[RX1" held back."""
+def _target(name: str, url: str) -> str:
+    return f'({url} "{name.replace(chr(34), chr(39))}")'
+
+
+def _link_names(text: str, by_ref: dict[str, tuple[str, str]]) -> str:
+    """"**Stroh 80** [RX1570]" -> "[**Stroh 80**](its RumX page)"."""
+    def named(m: re.Match) -> str:
+        if m.group(3) not in by_ref:
+            return m.group(0)
+        words = m.group(2).replace("[", "\\[").replace("]", "\\]")
+        return f"[{m.group(1)}{words}{m.group(1)}]{_target(*by_ref[m.group(3)])}"
+    return NAMED.sub(named, text)
+
+
+def numbered(answer: str) -> dict[str, int]:
+    """1, 2, 3 ... for the ids that stay numbers in the shown answer (not the linked names)."""
+    return numbers(NAMED.sub("", answer))
+
+
+def streamed(text: str, names: dict[str, tuple[str, str]] | None = None) -> str:
+    """An answer while the model is still writing it: a rum's name before its id already as
+    the link it is in the finished answer (names: id -> (name, link), from Sommelier.ask),
+    other rum ids left out, forum ids as plain small numbers (their links come with the
+    finished answer), an unfinished "[RX1" held back."""
     if text.rfind("[") > text.rfind("]"):
         text = text[:text.rfind("[")]
-    order = numbers(text)
+    if names:
+        from rumrag.sommelier import bold_names
+        text = _link_names(bold_names(text, {ref: name for ref, (name, _) in names.items()}),
+                           names)
+    order = numbers(re.sub(r"\[RX\d+\]", "", text))
     return CITATION.sub(lambda m: "\u2009".join(
-        str(order[ref.strip()]).translate(SUPERSCRIPT) for ref in m.group(1).split(",")),
+        str(order[ref]).translate(SUPERSCRIPT) for ref in
+        (r.strip() for r in m.group(1).split(",")) if not ref.startswith("RX")),
         text.replace("$", "\\$"))
 
 
@@ -1019,7 +1062,7 @@ def _sources_table_html(items, order: dict[str, int] | None = None,
         "" if nested
         else f'<div class="sources-head"><span>{t["sources"]}</span>{meta_head}</div>'
     )
-    rows = "".join(_source_row_html(s, order[s.ref] if order else None, lang=lang)
+    rows = "".join(_source_row_html(s, order.get(s.ref) if order else None, lang=lang)
                    for s in items)
     cls = "sources-block sources-block--nested" if nested else "sources-block"
     return f'<div class="{cls}">{head}<div class="sources-list">{rows}</div></div>'
@@ -1031,7 +1074,9 @@ def show_sources(sources, answer: str, lang: str = "de") -> None:
     cited = sorted((s for s in sources if s.ref in order), key=lambda s: order[s.ref])
     others = [s for s in sources if s.ref not in order]
     if cited:
-        st.markdown(_sources_table_html(cited, order=order, lang=lang), unsafe_allow_html=True)
+        # a number in the list only where the text shows that number (rum names are links)
+        st.markdown(_sources_table_html(cited, order=numbered(answer) or None, lang=lang),
+                    unsafe_allow_html=True)
     if others:
         with st.expander(t["more_matches"]):
             st.caption(t["more_matches_caption"])
@@ -1168,7 +1213,7 @@ def _run_with_ticker(fn, slot, phrases: list[str], interval: float = 3.7,
             # The model sends a few words at a time; letting them appear a few letters at a
             # time reads smoothly, and a larger backlog is caught up faster.
             shown = text[:len(shown) + max(3, (len(text) - len(shown)) // 6)]
-            slot.markdown(streamed(shown))
+            slot.markdown(streamed(shown, live.get("names")))
         elif thread.is_alive() and not text and time.monotonic() - last >= interval:
             idx = (idx + 1) % len(phrases)
             _show_thinking(slot, phrases[idx])
@@ -1711,12 +1756,14 @@ if question:
                     llm = (make_llm(prov, current, api_key) if api_key
                            else owner_llm(prov, current))
                     understand_llm = owner_llm(*first) if first else None
-                    live = {"text": ""}  # the answer so far, written by the worker thread
+                    # the answer so far and the rums it may name, written by the worker thread
+                    live = {"text": "", "names": {}}
                     answer, sources = _run_with_ticker(
                         lambda: client.ask(question, history=history, llm=llm,
                                            previous=previous, understood=understood,
                                            understand_llm=understand_llm,
-                                           on_text=lambda text: live.update(text=text)),
+                                           on_text=lambda text: live.update(text=text),
+                                           on_names=lambda names: live.update(names=names)),
                         thinking, phrases, live=live)
                     break
                 except Exception as e:
