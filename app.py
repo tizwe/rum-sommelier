@@ -30,14 +30,16 @@ from rumrag.models import model_choices  # noqa: E402
 KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GOOGLE_API_KEY"}
 # Guards for the hosted demo, where questions run on the app owner's keys:
 MAX_QUESTION = 500  # characters per question; a pasted essay would cost as much as 20 questions
+FEEDBACK_MAX = 2000  # characters per feedback
+FEEDBACK_PER_SESSION = 5  # enough for real feedback, not for flooding the table
 DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "150"))  # questions per day on those keys, all visitors
 # Error details (SQL, stack traces) are for whoever runs the app: they always go to the log
 # (terminal, or "Manage app" on Streamlit Cloud), into the chat only with SHOW_ERRORS=1.
 SHOW_ERRORS = os.getenv("SHOW_ERRORS") == "1"
 log = logging.getLogger("rum-sommelier")
 # A paid model that answers when the free one is overloaded or its free quota is used up, e.g.
-# "anthropic:claude-haiku-5-5". Without one of the visitor's own keys this is also the only model
-# of that provider on offer, so nobody picks an expensive one on the owner's key.
+# "anthropic:claude-haiku-5-5". It is also the only model of that provider on offer, so nobody
+# picks an expensive one on the owner's key.
 FALLBACK = tuple(os.getenv("FALLBACK_LLM", "").split(":", 1)) if ":" in os.getenv(
     "FALLBACK_LLM", "") else None
 ASSETS_DIR = Path(__file__).parent / "assets"
@@ -63,16 +65,23 @@ I18N: dict[str, dict] = {
         "new_chat": "Neuer Chat",
         "ai_model": "KI-Modell",
         "provider": "Anbieter",
-        "api_key": "API-Key",
-        "api_key_env": "leer lassen: hinterlegter Key",
-        "api_key_missing": "oder {env} in .env",
-        "api_key_help": "Wird nur für diese Sitzung verwendet.",
         "model": "Modell",
         "ollama_caption": "Läuft auf deinem Rechner, kostenlos. Braucht eine laufende Ollama-App.",
         "vignette_caption": "Tasting Notes · Community-Wissen",
         "splash_text": "Das Glas wird schon mal geschwenkt ...",
         "splash_update": "Frisch verbessert: Ein Update wird gerade eingespielt, gleich geht's weiter ...",
         "tech_details": "Technische Details",
+        "feedback": "Feedback geben",
+        "feedback_title": "Dein Feedback",
+        "feedback_intro": "Was war gut, was falsch, was fehlt dir? Wird anonym gespeichert, "
+                          "schreib bitte nichts Persönliches hinein.",
+        "feedback_placeholder": "Dein Feedback ...",
+        "feedback_attach": "Chatverlauf mitschicken (hilft, Fehler nachzuvollziehen)",
+        "feedback_send": "Senden",
+        "feedback_empty": "Schreib bitte erst ein paar Worte.",
+        "feedback_limit": "Danke, das reicht für diese Sitzung.",
+        "feedback_failed": "Das hat leider nicht geklappt. Versuch es bitte später noch einmal.",
+        "feedback_thanks": "Danke für dein Feedback!",
         "sources": "Quellen",
         "col_rating": "Wertung",
         "col_price": "Preis",
@@ -147,16 +156,23 @@ I18N: dict[str, dict] = {
         "new_chat": "New chat",
         "ai_model": "AI Model",
         "provider": "Provider",
-        "api_key": "API key",
-        "api_key_env": "leave blank: built-in key",
-        "api_key_missing": "or {env} in .env",
-        "api_key_help": "Used for this session only.",
         "model": "Model",
         "ollama_caption": "Runs locally on your machine for free. Requires a running Ollama app.",
         "vignette_caption": "Tasting Notes · Community Wisdom",
         "splash_text": "Swirling the glass ...",
         "splash_update": "Freshly improved: an update is being installed, back in a moment ...",
         "tech_details": "Technical details",
+        "feedback": "Send feedback",
+        "feedback_title": "Your feedback",
+        "feedback_intro": "What was good, what was wrong, what is missing? Stored anonymously, "
+                          "please leave out anything personal.",
+        "feedback_placeholder": "Your feedback ...",
+        "feedback_attach": "Include the conversation (helps to trace mistakes)",
+        "feedback_send": "Send",
+        "feedback_empty": "Please write a few words first.",
+        "feedback_limit": "Thanks, that is enough for this session.",
+        "feedback_failed": "That did not work. Please try again later.",
+        "feedback_thanks": "Thanks for your feedback!",
         "sources": "Sources",
         "col_rating": "Rating",
         "col_price": "Price",
@@ -686,6 +702,12 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
     gap: 0.9rem;
     align-items: flex-start;
 }}
+/* ChatGPT/Claude pattern: latest assistant turn reserves a viewport below the user's
+   question so the new question glides to the top and the answer streams into open space. */
+[data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] > div:has(> [data-testid="stChatMessage"] img[data-testid="stChatMessageAvatarImage"]):not(:has(~ div [data-testid="stChatMessage"])) [data-testid="stChatMessage"],
+[data-testid="stChatMessage"].rum-latest-turn {{
+    min-height: calc(100dvh - 210px);
+}}
 @media (min-width: 1080px) {{
     /* Optical balance on wide desktops: compensate for assistant avatar width so text centers cleanly */
     [data-testid="stAppViewContainer"]:not(:has(section[data-testid="stSidebar"][data-collapsed="false"])) [data-testid="stChatMessage"] {{
@@ -930,21 +952,21 @@ def ollama_models() -> list[str]:
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def cloud_models(provider: str, api_key: str) -> list[str]:
+def cloud_models(provider: str) -> list[str]:
     """Hand-picked models the provider still serves; asked at most once an hour."""
-    return model_choices(provider, api_key or None)
+    return model_choices(provider)
 
 
-def model_options(provider: str, api_key: str) -> tuple[list[str], int]:
+def model_options(provider: str) -> tuple[list[str], int]:
     """Dropdown entries for a provider and the position of its default model."""
-    options = ollama_models() if provider == "ollama" else list(cloud_models(provider, api_key))
+    options = ollama_models() if provider == "ollama" else list(cloud_models(provider))
     if provider == config.LLM_PROVIDER and os.getenv("LLM_MODEL"):
         default = config.LLM_MODEL  # chosen in .env: always offered
         if default not in options:
             options.insert(0, default)
     else:
         default = config.PROVIDERS[provider]
-    if provider in ("anthropic", "openai") and not api_key:
+    if provider in ("anthropic", "openai"):
         # On the owner's paid key, offer only the cheapest/configured model (no Sonnet/Opus).
         cheap = (FALLBACK[1] if FALLBACK and provider == FALLBACK[0]
                  else default if default in options
@@ -1282,8 +1304,7 @@ def _owner_llm(provider: str, model: str, version: int):
 
 def owner_llm(provider: str, model: str):
     """A model on the owner's keys, built once and shared: a new client for every question
-    would open a new connection to the provider each time (~0.1-0.3 s per call). Models on a
-    visitor's own key are built per question, so their key is not kept."""
+    would open a new connection to the provider each time (~0.1-0.3 s per call)."""
     return _owner_llm(provider, model, code_version())
 
 
@@ -1335,6 +1356,52 @@ with st.container(key="lang_switch"):
 st.markdown(f'<span id="rum-lang-cfg" data-lang="{lang}" style="display:none"></span>',
             unsafe_allow_html=True)
 
+def chat_for_feedback() -> list[dict]:
+    """The conversation as sent with feedback: texts, what the sommelier understood and
+    which rums it showed, enough to trace a mistake."""
+    chat = []
+    for m in st.session_state.messages[-20:]:
+        entry = {"role": m["role"], "content": m["content"][:4000]}
+        if m.get("error"):
+            entry["error"] = True
+        if m.get("wishes"):
+            entry["wishes"] = m["wishes"]
+        if m.get("sources"):
+            entry["sources"] = [s.ref for s in m["sources"]]
+        chat.append(entry)
+    return chat
+
+
+@st.dialog(T["feedback_title"])
+def feedback_dialog(model: str) -> None:
+    st.caption(T["feedback_intro"])
+    message = st.text_area(T["feedback_title"], max_chars=FEEDBACK_MAX, height=150,
+                           placeholder=T["feedback_placeholder"], label_visibility="collapsed")
+    attach = st.checkbox(T["feedback_attach"], disabled=not st.session_state.messages)
+    if not st.button(T["feedback_send"], type="primary", icon=":material/send:"):
+        return
+    if not message.strip():
+        st.warning(T["feedback_empty"])
+        return
+    if st.session_state.get("feedback_sent", 0) >= FEEDBACK_PER_SESSION:
+        st.warning(T["feedback_limit"])
+        return
+    try:
+        from rumrag.feedback import save
+        save(message.strip()[:FEEDBACK_MAX], chat_for_feedback() if attach else None, lang,
+             model, db=usage_table())
+    except Exception as e:
+        log.error("Feedback not saved", exc_info=e)
+        st.error(T["feedback_failed"])
+        return
+    st.session_state.feedback_sent = st.session_state.get("feedback_sent", 0) + 1
+    st.session_state.feedback_thanks = True
+    st.rerun()  # closes the dialog
+
+
+if st.session_state.pop("feedback_thanks", False):
+    st.toast(T["feedback_thanks"], icon=":material/favorite:")
+
 with st.sidebar:
     st.markdown(SIDEBAR_BRAND_HTML, unsafe_allow_html=True)
     if st.button(T["new_chat"], icon=":material/add_comment:", width="stretch",
@@ -1344,23 +1411,21 @@ with st.sidebar:
 
     st.divider()
     st.subheader(T["ai_model"])
-    # Ollama only where it runs (on your own computer, not on the hosted demo)
-    providers = [p for p in LABELS if p != "ollama" or ollama_models()]
+    # Ollama only where it runs (on your own computer, not on the hosted demo), the others
+    # only with a key set up for the app
+    providers = [p for p in LABELS if (ollama_models() if p == "ollama"
+                                       else os.getenv(KEY_ENV[p]))] or [config.LLM_PROVIDER]
     default = providers.index(config.LLM_PROVIDER) if config.LLM_PROVIDER in providers else 0
     provider = st.selectbox(T["provider"], providers, index=default,
                             format_func=LABELS.get, filter_mode=None)
-    api_key = ""
-    if provider != "ollama":
-        in_env = bool(os.getenv(KEY_ENV[provider]))
-        api_key = st.text_input(T["api_key"], type="password",
-                                placeholder=T["api_key_env"] if in_env
-                                else T["api_key_missing"].format(env=KEY_ENV[provider]),
-                                help=T["api_key_help"])
-    options, default_model = model_options(provider, api_key)
+    options, default_model = model_options(provider)
     model = st.selectbox(T["model"], options, index=default_model,
                          key=f"model_{provider}", filter_mode=None)
     if provider == "ollama":
         st.caption(T["ollama_caption"])
+    st.divider()
+    if st.button(T["feedback"], icon=":material/rate_review:", width="stretch"):
+        feedback_dialog(f"{provider}:{model}")
     st.markdown(SIDEBAR_VIGNETTE_HTML, unsafe_allow_html=True)
 
 # Helper script (character limit threshold, disclaimer + Easter egg, auto-scroll on send).
@@ -1447,39 +1512,64 @@ const findScroller = () => {
   }
   return doc.getElementById("stMain") || doc.scrollingElement;
 };
+const markLatestTurn = () => {
+  const msgs = Array.from(doc.querySelectorAll('[data-testid="stChatMessage"]'));
+  const last = msgs[msgs.length - 1];
+  const latest = last && last.querySelector('img[data-testid="stChatMessageAvatarImage"]') ? last : null;
+  for (const m of msgs) {
+    m.classList.toggle("rum-latest-turn", m === latest);
+  }
+  return msgs.length;
+};
+const detachStickyBottom = (scroller) => {
+  if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 2) return;
+  if (scroller.scrollTop === 0) {
+    scroller.scrollTop = 1;
+    win.requestAnimationFrame(() => {
+      if (scroller.scrollTop <= 2) scroller.scrollTop = 0;
+    });
+  }
+};
 let scrollRaf = 0;
 let scrollTimer = 0;
-const scrollDown = () => {
+const scrollQuestionToTop = () => {
+  markLatestTurn();
   if (scrollRaf) win.cancelAnimationFrame(scrollRaf);
   scrollRaf = win.requestAnimationFrame(() => {
     scrollRaf = 0;
+    const userMsgs = doc.querySelectorAll('[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])');
+    const lastUser = userMsgs[userMsgs.length - 1];
     const scroller = findScroller();
-    if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    if (!lastUser || !scroller) return;
+    const topPad = win.innerWidth <= 640 ? 58 : 44;
+    const target = Math.max(
+      0,
+      Math.round(scroller.scrollTop + (lastUser.getBoundingClientRect().top - scroller.getBoundingClientRect().top) - topPad)
+    );
+    if (Math.abs(target - scroller.scrollTop) > 4) {
+      scroller.scrollTo({ top: target, behavior: "smooth" });
+    } else {
+      detachStickyBottom(scroller);
+    }
   });
   if (scrollTimer) win.clearTimeout(scrollTimer);
   scrollTimer = win.setTimeout(() => {
+    if (Date.now() > (win._rumWantScroll || 0) || !doc.querySelector(".thinking")) return;
+    const userMsgs = doc.querySelectorAll('[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])');
+    const lastUser = userMsgs[userMsgs.length - 1];
     const scroller = findScroller();
-    if (scroller && Date.now() <= (win._rumWantScroll || 0) && doc.querySelector(".thinking")) {
-      scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    if (!lastUser || !scroller) return;
+    const topPad = win.innerWidth <= 640 ? 58 : 44;
+    const target = Math.max(
+      0,
+      Math.round(scroller.scrollTop + (lastUser.getBoundingClientRect().top - scroller.getBoundingClientRect().top) - topPad)
+    );
+    if (Math.abs(target - scroller.scrollTop) > 12) {
+      scroller.scrollTo({ top: target, behavior: "smooth" });
+    } else {
+      detachStickyBottom(scroller);
     }
-  }, 180);
-};
-const scrollToAnswerStart = () => {
-  const msgs = doc.querySelectorAll('[data-testid="stChatMessage"]');
-  const last = msgs[msgs.length - 1];
-  const scroller = findScroller();
-  if (!last || !scroller) return;
-  const scrollerRect = scroller.getBoundingClientRect();
-  const msgRect = last.getBoundingClientRect();
-  const topPad = 56;
-  if (msgRect.top < scrollerRect.top + topPad) {
-    const target = Math.max(0, scroller.scrollTop + (msgRect.top - scrollerRect.top) - topPad);
-    scroller.scrollTo({ top: target, behavior: "smooth" });
-  }
-};
-const triggerScrollOnSend = () => {
-  win._rumWantScroll = Date.now() + 2500;
-  scrollDown();
+  }, 220);
 };
 if (win._rumUserScroll) {
   doc.removeEventListener("wheel", win._rumUserScroll, true);
@@ -1490,41 +1580,33 @@ if (win._rumScrollGuard) {
   doc.removeEventListener("scroll", win._rumScrollGuard, true);
   win._rumScrollGuard = null;
 }
+if (win._rumSubmitKey) {
+  doc.removeEventListener("keydown", win._rumSubmitKey, true);
+  win._rumSubmitKey = null;
+}
+if (win._rumSubmitClick) {
+  doc.removeEventListener("click", win._rumSubmitClick, true);
+  win._rumSubmitClick = null;
+}
 win._rumUserScroll = () => {
   win._rumWantScroll = 0;
 };
 doc.addEventListener("wheel", win._rumUserScroll, { capture: true, passive: true });
 doc.addEventListener("touchstart", win._rumUserScroll, { capture: true, passive: true });
 
-if (win._rumSubmitKey) doc.removeEventListener("keydown", win._rumSubmitKey, true);
-win._rumSubmitKey = (ev) => {
-  if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return;
-  const ta = ev.target && ev.target.closest && ev.target.closest('[data-testid="stChatInputTextArea"]');
-  if (ta && (ta.value || "").trim()) triggerScrollOnSend();
-};
-doc.addEventListener("keydown", win._rumSubmitKey, true);
-
-if (win._rumSubmitClick) doc.removeEventListener("click", win._rumSubmitClick, true);
-win._rumSubmitClick = (ev) => {
-  const btn = ev.target && ev.target.closest && ev.target.closest('[data-testid="stChatInputSubmitButton"]');
-  if (btn && !btn.disabled) triggerScrollOnSend();
-};
-doc.addEventListener("click", win._rumSubmitClick, true);
-
 if (win._rumScrollObs) win._rumScrollObs.disconnect();
-win._rumDomMsgs = doc.querySelectorAll('[data-testid="stChatMessage"]').length;
+win._rumDomMsgs = markLatestTurn();
 win._rumWasThinking = Boolean(doc.querySelector(".thinking"));
 win._rumScrollObs = new MutationObserver(() => {
-  const count = doc.querySelectorAll('[data-testid="stChatMessage"]').length;
+  const count = markLatestTurn();
   const thinkingNow = Boolean(doc.querySelector(".thinking"));
   if (thinkingNow && (!win._rumWasThinking || count > (win._rumDomMsgs || 0))) {
-    // New question sent (thinking spinner just appeared): scroll down to it.
-    win._rumWantScroll = Math.max(win._rumWantScroll || 0, Date.now() + 1200);
-    scrollDown();
-  } else if (win._rumWasThinking && !thinkingNow && count > 0) {
-    // Answer just started: align to its start once and stop forcing scroll.
+    // New question sent: glide the new user question to the top of the viewport so the
+    // answer streams directly into the reserved canvas below it.
+    win._rumWantScroll = Date.now() + 1200;
+    scrollQuestionToTop();
+  } else if (win._rumWasThinking && !thinkingNow) {
     win._rumWantScroll = 0;
-    win.requestAnimationFrame(scrollToAnswerStart);
   }
   win._rumDomMsgs = count;
   win._rumWasThinking = thinkingNow;
@@ -1762,7 +1844,7 @@ if question:
         # Overloaded or rate-limited (free tiers often are): ask the next model of the same
         # provider, then the paid fallback, instead of showing an error. Not for a wrong key
         # or an unknown model.
-        hosted = provider != "ollama" and not api_key  # runs on the owner's keys
+        hosted = provider != "ollama"  # runs on the owner's keys
         chain = [(provider, model)] + [(provider, m) for m in options if m != model][:1]
         if hosted and FALLBACK and FALLBACK[0] != provider and os.getenv(KEY_ENV[FALLBACK[0]]):
             chain.append(FALLBACK)
@@ -1779,15 +1861,14 @@ if question:
         phrases = random.sample(THINKING, len(THINKING))
         thinking = st.empty()
         _show_thinking(thinking, phrases[0])
-        from rumrag.setup import is_busy, is_database_error, make_llm  # see top: cold start
+        from rumrag.setup import is_busy, is_database_error  # see top: cold start
         try:
             if hosted and count_question() > DAILY_LIMIT:
                 raise LimitReached()
             client = sommelier()
             for i, ((prov, current), first) in enumerate(tries):
                 try:
-                    llm = (make_llm(prov, current, api_key) if api_key
-                           else owner_llm(prov, current))
+                    llm = owner_llm(prov, current)
                     understand_llm = owner_llm(*first) if first else None
                     # the answer so far and the rums it may name, written by the worker thread
                     live = {"text": "", "names": {}}
