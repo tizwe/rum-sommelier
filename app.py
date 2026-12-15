@@ -44,119 +44,74 @@ log = logging.getLogger("rum-sommelier")
 # of that provider on offer, so nobody picks an expensive one on the owner's key.
 FALLBACK = tuple(os.getenv("FALLBACK_LLM", "").split(":", 1)) if ":" in os.getenv(
     "FALLBACK_LLM", "") else None
-LOGO_PATH = Path(__file__).parent / "assets" / "logo.png"
-SWIRL_PATH = Path(__file__).parent / "assets" / "logo_swirl.webp"
+ASSETS_DIR = Path(__file__).parent / "assets"
+LOGO_PATH = ASSETS_DIR / "logo.png"
+SIDEBAR_SCENE_PATH = ASSETS_DIR / "sidebar_scene.webp"
+BORDER_CANE_PATH = ASSETS_DIR / "border_cane_left.webp"
+BORDER_STILL_PATH = ASSETS_DIR / "border_still_right.webp"
 SUBTITLE = "Empfehlungen aus Community-Tasting-Notes von RumX."
+
 
 def _svg_uri(svg: str) -> str:
     return "data:image/svg+xml," + urllib.parse.quote(svg)
 
 
-CANE_LEFT = _svg_uri(
-    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 345 760' fill='none'>"
-    "<defs><linearGradient id='fade' x1='0' y1='0' x2='0' y2='1'>"
-    "<stop offset='0%' stop-color='white' stop-opacity='1'/>"
-    "<stop offset='73%' stop-color='white' stop-opacity='1'/>"
-    "<stop offset='85%' stop-color='white' stop-opacity='0'/>"
-    "</linearGradient><mask id='m'><rect width='345' height='760' fill='url(#fade)'/></mask></defs>"
-    "<g mask='url(#m)' stroke='#D4AF37' fill='#D4AF37'>"
-    "<g stroke-opacity='0.16' fill-opacity='0.06' stroke-width='1.35' stroke-linecap='round'>"
-    "<path d='M 68.0 758.9 L 86.1 666.5 L 97.3 668.6 L 80.0 761.1 Z'/>"
-    "<path d='M 86.8 663.1 L 108.5 572.4 L 118.8 574.8 L 97.9 665.7 Z'/>"
-    "<path d='M 109.4 569.0 L 134.9 480.2 L 144.2 482.9 L 119.5 571.9 Z'/>"
-    "<path d='M 135.9 476.9 L 165.3 390.1 L 173.7 392.9 L 145.1 480.0 Z'/>"
-    "<path d='M 166.4 386.9 L 199.7 302.0 L 207.2 304.9 L 174.7 390.1 Z'/>"
-    "<path d='M 201.0 298.9 L 238.0 218.0 L 244.6 221.0 L 208.3 302.2 Z'/>"
-    "<path d='M 239.4 215.1 L 274.4 138.1 L 280.3 140.8 L 246.0 218.0 Z'/>"
-    "<path d='M 275.6 135.3 L 303.4 67.0 L 308.6 69.0 L 281.6 137.7 Z'/>"
-    "</g>"
-    "<g stroke-opacity='0.24' stroke-width='2.0' stroke-linecap='round' fill='none'>"
-    "<line x1='85.1' y1='664.7' x2='98.9' y2='667.3'/>"
-    "<line x1='107.6' y1='570.5' x2='120.4' y2='573.5'/>"
-    "<line x1='134.1' y1='478.3' x2='145.9' y2='481.7'/>"
-    "<line x1='164.5' y1='388.2' x2='175.5' y2='391.8'/>"
-    "<line x1='199.0' y1='300.1' x2='209.0' y2='303.9'/>"
-    "<line x1='237.5' y1='216.0' x2='246.5' y2='220.0'/>"
-    "<line x1='273.9' y1='136.1' x2='282.1' y2='139.9'/>"
-    "</g>"
-    "<g stroke-opacity='0.12' fill-opacity='0.07' stroke-width='1'>"
-    "<path d='M 110 572 Q 70 546 34 552 Q 70 558 109 579 Z'/>"
-    "<path d='M 143 481 Q 190 458 234 468 Q 190 470 142 488 Z'/>"
-    "<path d='M 166 390 Q 122 358 80 360 Q 122 372 165 397 Z'/>"
-    "<path d='M 207 303 Q 258 278 308 286 Q 258 291 206 310 Z'/>"
-    "<path d='M 238 218 Q 196 178 158 168 Q 198 190 237 225 Z'/>"
-    "<path d='M 245 219 Q 294 192 338 200 Q 294 205 244 226 Z'/>"
-    "<path d='M 274 138 Q 242 96 212 78 Q 244 108 273 145 Z'/>"
-    "<path d='M 281 139 Q 312 114 340 116 Q 312 126 280 146 Z'/>"
-    "<path d='M 304 68 Q 292 36 280 12 Q 296 40 307 70 Z'/>"
-    "<path d='M 308 69 Q 324 42 340 26 Q 325 52 310 73 Z'/>"
-    "</g>"
-    "<g stroke-opacity='0.11' fill-opacity='0.045' stroke-width='1.15' stroke-linecap='round'>"
-    "<path d='M 25.2 759.2 L 40.2 672.8 L 49.3 674.3 L 34.8 760.8 Z'/>"
-    "<path d='M 40.9 669.5 L 59.5 584.7 L 67.8 586.5 L 49.8 671.4 Z'/>"
-    "<path d='M 60.3 581.4 L 81.8 498.6 L 89.4 500.5 L 68.5 583.5 Z'/>"
-    "<path d='M 82.7 495.3 L 108.0 414.4 L 115.0 416.6 L 90.3 497.6 Z'/>"
-    "<path d='M 109.1 411.2 L 138.3 332.4 L 144.6 334.6 L 116.0 413.8 Z'/>"
-    "<path d='M 139.6 329.1 L 174.6 254.2 L 180.1 256.7 L 145.7 331.9 Z'/>"
-    "<path d='M 176.2 251.1 L 216.9 180.1 L 221.6 182.7 L 181.4 254.1 Z'/>"
-    "<path d='M 218.7 177.1 L 262.0 114.6 L 266.0 117.4 L 223.1 180.2 Z'/>"
-    "</g>"
-    "<g stroke-opacity='0.18' stroke-width='1.6' stroke-linecap='round' fill='none'>"
-    "<line x1='39.2' y1='671.0' x2='50.8' y2='673.0'/>"
-    "<line x1='58.6' y1='582.8' x2='69.4' y2='585.2'/>"
-    "<line x1='80.9' y1='496.7' x2='91.1' y2='499.3'/>"
-    "<line x1='107.3' y1='412.5' x2='116.7' y2='415.5'/>"
-    "<line x1='137.6' y1='330.4' x2='146.4' y2='333.6'/>"
-    "<line x1='174.1' y1='252.2' x2='181.9' y2='255.8'/>"
-    "<line x1='216.5' y1='178.0' x2='223.5' y2='182.0'/>"
-    "</g>"
-    "<g stroke-opacity='0.095' fill-opacity='0.05' stroke-width='1'>"
-    "<path d='M 82 498 Q 42 472 6 476 Q 42 484 81 505 Z'/>"
-    "<path d='M 115 415 Q 158 392 198 400 Q 158 404 114 422 Z'/>"
-    "<path d='M 138 332 Q 94 300 52 300 Q 94 314 137 339 Z'/>"
-    "<path d='M 174 254 Q 134 218 96 210 Q 136 232 173 261 Z'/>"
-    "<path d='M 221 181 Q 264 152 306 156 Q 264 166 220 188 Z'/>"
-    "<path d='M 262 116 Q 246 80 232 54 Q 250 86 265 118 Z'/>"
-    "<path d='M 265 117 Q 290 92 316 84 Q 290 102 267 121 Z'/>"
-    "</g></g></svg>"
-)
+def _data_uri(path: Path, mime: str) -> str:
+    return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
 
-STILL_RIGHT = _svg_uri(
-    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 370' fill='none'>"
-    "<g transform='translate(220 0) scale(-1 1)' stroke='#D4AF37' fill='#D4AF37' "
-    "stroke-linecap='round' stroke-linejoin='round'>"
-    "<path d='M 32 340 C 10 320 8 270 24 238 C 36 216 48 208 52 194 L 56 108 "
-    "C 56 58 84 36 112 42 C 140 48 158 78 166 136' stroke-opacity='0.22' stroke-width='2' fill='none'/>"
-    "<path d='M 120 340 C 142 320 144 270 128 238 C 116 216 104 208 100 194 L 96 112 "
-    "C 96 84 86 70 74 72' stroke-opacity='0.22' stroke-width='2' fill='none'/>"
-    "<path d='M 32 340 C 10 320 8 270 24 238 C 36 216 48 208 52 194 L 100 194 "
-    "C 104 208 116 216 128 238 C 144 270 142 320 120 340 Z' fill-opacity='0.065' stroke='none'/>"
-    "<path d='M 52 194 L 56 112 L 96 112 L 100 194 Z' fill-opacity='0.04' stroke='none'/>"
-    "<line x1='46' y1='194' x2='106' y2='194' stroke-opacity='0.26' stroke-width='2.2'/>"
-    "<line x1='52' y1='132' x2='100' y2='132' stroke-opacity='0.18' stroke-width='1.4'/>"
-    "<line x1='18' y1='276' x2='134' y2='276' stroke-opacity='0.14' stroke-width='1.2' stroke-dasharray='4 4'/>"
-    "<path d='M 24 340 L 128 340 L 134 356 L 18 356 Z' fill-opacity='0.09' stroke-opacity='0.22' stroke-width='1.6'/>"
-    "<rect x='148' y='136' width='40' height='220' rx='5' fill-opacity='0.045' stroke-opacity='0.18' stroke-width='1.5'/>"
-    "<line x1='148' y1='148' x2='188' y2='148' stroke-opacity='0.12' stroke-width='1.1'/>"
-    "<path d='M 156 158 C 180 166 156 182 180 190 C 156 198 180 214 156 222 "
-    "C 180 230 156 246 180 254 C 156 262 180 278 156 286 C 180 294 156 310 180 318 "
-    "C 156 326 174 333 188 334' stroke-opacity='0.19' stroke-width='1.6' fill='none'/>"
-    "<line x1='188' y1='334' x2='208' y2='334' stroke-opacity='0.19' stroke-width='1.5'/>"
-    "</g></svg>"
+
+CANVAS_GRAIN = _svg_uri(
+    "<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'>"
+    "<filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' "
+    "stitchTiles='stitch'/></filter>"
+    "<rect width='180' height='180' filter='url(%23n)' opacity='0.04'/></svg>"
 )
+LOGO_URI = _data_uri(LOGO_PATH, "image/png")
+SIDEBAR_SCENE_URI = _data_uri(SIDEBAR_SCENE_PATH, "image/webp")
+BORDER_CANE_URI = _data_uri(BORDER_CANE_PATH, "image/webp")
+BORDER_STILL_URI = _data_uri(BORDER_STILL_PATH, "image/webp")
 
 CSS = f"""
 <style>
 header[data-testid="stHeader"] {{ background: transparent; }}
 [data-testid="stStatusWidget"],
 [data-testid="stToolbarActions"] {{ display: none !important; }}
+[data-testid="stExpandSidebarButton"],
 [data-testid="stSidebarCollapseButton"] {{
     visibility: visible !important;
     opacity: 1 !important;
 }}
+[data-testid="stExpandSidebarButton"] button,
+[data-testid="stSidebarCollapseButton"] button {{
+    width: 2.6rem !important;
+    height: 2.6rem !important;
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: #F6F1E8 !important;
+    border-radius: 0.55rem !important;
+    transition: background-color 0.18s ease !important;
+}}
+[data-testid="stExpandSidebarButton"] button {{
+    background: rgba(246, 241, 232, 0.075) !important;
+    backdrop-filter: blur(4px);
+}}
+[data-testid="stExpandSidebarButton"] button:hover,
+[data-testid="stSidebarCollapseButton"] button:hover {{
+    background: rgba(246, 241, 232, 0.15) !important;
+}}
+[data-testid="stExpandSidebarButton"] svg,
+[data-testid="stSidebarCollapseButton"] svg {{
+    width: 1.45rem !important;
+    height: 1.45rem !important;
+}}
 section[data-testid="stSidebar"][data-collapsed="false"] {{
-    width: 288px !important;
-    min-width: 288px !important;
+    width: 284px !important;
+    min-width: 284px !important;
+}}
+section[data-testid="stSidebar"] {{
+    border-right: 1px solid rgba(246, 241, 232, 0.12);
+    z-index: 20;
 }}
 div:has(> [data-testid="stSidebarResizeHandle"]),
 [data-testid="stSidebarResizeHandle"] {{
@@ -164,52 +119,116 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
 }}
 #stChatInputInstructions {{ visibility: hidden !important; }}
 #stChatInputInstructions.show-limit {{ visibility: visible !important; }}
+
+/* RumX app pine-petrol backdrop (#1C2E30) + subtle grain + soft warm ambient glow */
 [data-testid="stAppViewContainer"] {{
-    background-color: #0D1B2A;
+    background-color: #1C2E30;
     background-image:
-        url("{CANE_LEFT}"),
-        url("{STILL_RIGHT}"),
-        radial-gradient(600px 340px at 50% 10%, rgba(212, 175, 55, 0.11), transparent 70%);
-    background-position: left 0px bottom 0px, right 28px bottom 112px, center top;
-    background-size: 385px auto, 205px auto, auto;
-    background-repeat: no-repeat;
+        url("{CANVAS_GRAIN}"),
+        radial-gradient(ellipse 68% 52% at 50% 24%, rgba(235, 160, 72, 0.10) 0%, transparent 66%),
+        radial-gradient(ellipse 85% 65% at 50% 100%, rgba(16, 28, 30, 0.36) 0%, transparent 72%);
+    background-repeat: repeat, no-repeat, no-repeat;
     background-attachment: fixed;
+}}
+/* Continuous vertical oil-painted margins strictly outside the centered reading column */
+[data-testid="stAppViewContainer"]::before,
+[data-testid="stAppViewContainer"]::after {{
+    content: "";
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    width: max(0px, calc((100vw - 780px) / 2));
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.48;
+    transition: opacity 0.28s ease;
+}}
+[data-testid="stAppViewContainer"]::before {{
+    left: 0;
+    background: url("{BORDER_CANE_URI}") left -18px top / auto 100% no-repeat;
+    mask-image: linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,0.88) 28%, rgba(0,0,0,0.50) 56%, rgba(0,0,0,0.16) 80%, rgba(0,0,0,0) 100%);
+    -webkit-mask-image: linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,0.88) 28%, rgba(0,0,0,0.50) 56%, rgba(0,0,0,0.16) 80%, rgba(0,0,0,0) 100%);
+}}
+[data-testid="stAppViewContainer"]::after {{
+    right: 0;
+    background: url("{BORDER_STILL_URI}") right -24px top / auto 100% no-repeat;
+    mask-image: linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.88) 28%, rgba(0,0,0,0.50) 56%, rgba(0,0,0,0.16) 80%, rgba(0,0,0,0) 100%);
+    -webkit-mask-image: linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.88) 28%, rgba(0,0,0,0.50) 56%, rgba(0,0,0,0.16) 80%, rgba(0,0,0,0) 100%);
+}}
+[data-testid="stAppViewContainer"]:has(section[data-testid="stSidebar"][data-collapsed="false"])::before,
+[data-testid="stAppViewContainer"]:has(section[data-testid="stSidebar"][aria-expanded="true"])::before {{
+    opacity: 0;
+}}
+[data-testid="stAppViewContainer"]:has(section[data-testid="stSidebar"][data-collapsed="false"])::after,
+[data-testid="stAppViewContainer"]:has(section[data-testid="stSidebar"][aria-expanded="true"])::after {{
+    width: max(0px, calc((100vw - 284px - 780px) / 2));
+}}
+@media (max-width: 1380px) {{
+    [data-testid="stAppViewContainer"]:has(section[data-testid="stSidebar"][data-collapsed="false"])::after,
+    [data-testid="stAppViewContainer"]:has(section[data-testid="stSidebar"][aria-expanded="true"])::after {{
+        opacity: 0;
+    }}
+}}
+@media (max-width: 1120px) {{
+    [data-testid="stAppViewContainer"]::before,
+    [data-testid="stAppViewContainer"]::after {{
+        display: none;
+    }}
 }}
 #stMain,
 [data-testid="stAppScrollToBottomContainer"] {{
     background: transparent;
+    position: relative;
+    z-index: 1;
 }}
-@media (max-width: 1200px) {{
-    [data-testid="stAppViewContainer"] {{
-        background-size: 385px auto, 160px auto, auto;
-    }}
-}}
-@media (max-width: 820px) {{
-    [data-testid="stAppViewContainer"] {{
-        background-image:
-            radial-gradient(600px 340px at 50% 10%, rgba(212, 175, 55, 0.11), transparent 70%);
-    }}
+[data-testid="stBottom"],
+[data-testid="stBottom"] > div {{
+    background: linear-gradient(to top, #1C2E30 74%, rgba(28, 46, 48, 0)) !important;
+    z-index: 5;
 }}
 [data-testid="stMainBlockContainer"],
-[data-testid="stBottomBlockContainer"] {{ max-width: 760px; }}
-[data-testid="stMainBlockContainer"] {{ padding-top: 2.25rem; padding-bottom: 3rem; }}
-[data-testid="stBottomBlockContainer"] {{ padding-bottom: 2.5rem !important; }}
+[data-testid="stBottomBlockContainer"] {{ max-width: 800px; }}
+[data-testid="stMainBlockContainer"] {{ padding-top: 2.1rem; padding-bottom: 3rem; }}
+[data-testid="stBottomBlockContainer"] {{ padding-bottom: 2.65rem !important; }}
+
+/* Chat input styled in RumX pine-petrol & warm amber */
+[data-testid="stChatInput"] > div {{
+    background-color: #243A3D !important;
+    border: 1px solid rgba(235, 168, 92, 0.34) !important;
+    border-radius: 0.85rem !important;
+}}
+[data-testid="stChatInput"] > div:focus-within {{
+    border-color: #E6923A !important;
+    box-shadow: 0 0 0 1px rgba(230, 146, 58, 0.25) !important;
+}}
+[data-testid="stChatInputSubmitButton"] {{
+    background-color: #E6923A !important;
+    color: #162628 !important;
+    border-radius: 0.55rem !important;
+}}
+[data-testid="stChatInputSubmitButton"]:disabled {{
+    background-color: rgba(230, 146, 58, 0.38) !important;
+    color: rgba(22, 38, 40, 0.72) !important;
+}}
+
+/* Disclaimer & Easter Egg */
 .disclaimer {{
     position: absolute; left: 0; right: 0; bottom: 0.65rem; box-sizing: border-box;
     padding: 0 20px; text-align: center; pointer-events: none; z-index: 2;
-    font-size: 0.74rem; color: rgba(238, 242, 246, 0.42); overflow: hidden;
+    font-size: 0.75rem; color: rgba(184, 204, 208, 0.86); overflow: hidden;
+    letter-spacing: 0.015em;
 }}
 .disclaimer-inner {{ display: inline-block; white-space: nowrap; transition: color 0.3s ease; }}
 .ee-word.ee-active,
 .ee-word2.ee-active {{
     pointer-events: auto; cursor: pointer; transition: color 0.18s ease;
-    color: rgba(228, 197, 106, 0.65);
+    color: #F3AE5E; font-weight: 500;
     padding: 3px 1px;
 }}
 .ee-word.ee-active:hover,
 .ee-word2.ee-active:hover {{
-    color: rgba(228, 197, 106, 0.92);
-    text-decoration: underline dotted rgba(212, 175, 55, 0.6);
+    color: #FFD093;
+    text-decoration: underline dotted rgba(230, 146, 58, 0.75);
     text-underline-offset: 2px;
 }}
 .ee-pop {{ display: inline-block; animation: ee-pop 0.22s ease-out; }}
@@ -228,7 +247,7 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
 .ee-shaking {{ animation: ee-shake 0.45s ease-out; will-change: transform; }}
 .ee-backdrop {{
     position: fixed; inset: 0; z-index: 99990;
-    background: rgba(7, 15, 24, 0.80);
+    background: rgba(6, 20, 24, 0.82);
     display: flex; align-items: center; justify-content: center;
     opacity: 0; transition: opacity 0.28s ease;
     will-change: opacity;
@@ -236,72 +255,95 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
 .ee-backdrop.ee-show {{ opacity: 1; }}
 .ee-card {{
     position: relative; z-index: 2; max-width: 440px; width: calc(100% - 2rem);
-    background: radial-gradient(380px 240px at 50% 0%, rgba(212, 175, 55, 0.16), transparent 72%), #102033;
-    border: 1.5px solid rgba(212, 175, 55, 0.65); border-radius: 1rem;
-    padding: 2rem 1.8rem 1.6rem; text-align: center; color: #EEF2F6;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 40px rgba(212, 175, 55, 0.18);
+    background: radial-gradient(380px 240px at 50% 0%, rgba(230, 146, 58, 0.18), transparent 72%), #1E3234;
+    border: 1.5px solid rgba(230, 146, 58, 0.65); border-radius: 1rem;
+    padding: 2rem 1.8rem 1.6rem; text-align: center; color: #F6F1E8;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 40px rgba(230, 146, 58, 0.18);
     transform: scale(0.9) translate3d(0, 12px, 0);
     transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
     will-change: transform;
 }}
 .ee-backdrop.ee-show .ee-card {{ transform: scale(1) translate3d(0, 0, 0); }}
 .ee-card img {{
-    width: 108px; height: 108px; border-radius: 50%;
-    border: 2px solid #D4AF37; margin-bottom: 1rem;
-    box-shadow: 0 0 28px rgba(212, 175, 55, 0.32);
+    width: 108px; height: 108px; border-radius: 50%; object-fit: cover;
+    border: 2px solid #E6923A; margin-bottom: 1rem;
+    box-shadow: 0 0 28px rgba(230, 146, 58, 0.32);
 }}
 .ee-card .ee-tag {{
     display: inline-block; font-size: 0.72rem; letter-spacing: 0.12em; text-transform: uppercase;
-    color: #E4C56A; border: 1px solid rgba(212, 175, 55, 0.35); border-radius: 999px;
+    color: #F3AE5E; border: 1px solid rgba(230, 146, 58, 0.42); border-radius: 999px;
     padding: 0.22rem 0.75rem; margin-bottom: 0.75rem;
 }}
 .ee-card h2 {{
-    font-family: 'Playfair Display', Georgia, serif;
-    font-size: 1.75rem; margin: 0 0 0.6rem; color: #F5E6B3;
+    font-family: 'Fraunces', Georgia, serif;
+    font-size: 1.75rem; margin: 0 0 0.6rem; color: #F6F1E8;
 }}
-.ee-card p {{ font-size: 0.95rem; line-height: 1.55; color: rgba(238, 242, 246, 0.85); margin: 0 0 1.05rem; }}
+.ee-card p {{ font-size: 0.95rem; line-height: 1.55; color: rgba(246, 241, 232, 0.88); margin: 0 0 1.05rem; }}
 .ee-card .ee-sub {{
-    font-size: 0.8rem; line-height: 1.45; color: rgba(238, 242, 246, 0.56);
+    font-size: 0.82rem; line-height: 1.45; color: #B8CCD0;
     margin: -0.35rem 0 1.3rem; transition: color 0.3s ease;
 }}
 .ee-btn {{
-    background: linear-gradient(135deg, #D4AF37, #B89124); color: #0D1B2A;
+    background: linear-gradient(135deg, #E6923A, #C97622); color: #0D262C;
     border: none; border-radius: 0.65rem; padding: 0.6rem 1.45rem;
     font-weight: 600; font-size: 0.92rem; cursor: pointer;
     transition: transform 0.15s ease, box-shadow 0.15s ease;
 }}
-.ee-btn:hover {{ transform: translateY(-1px); box-shadow: 0 6px 20px rgba(212, 175, 55, 0.35); }}
+.ee-btn:hover {{ transform: translateY(-1px); box-shadow: 0 6px 20px rgba(230, 146, 58, 0.35); }}
 
-.hero {{ text-align: center; padding: 2rem 0 1.85rem; }}
-.hero img {{
-    display: block; margin: 0 auto 1.2rem;
-    width: 132px; height: 132px; border-radius: 50%;
-    border: 1.5px solid rgba(212, 175, 55, 0.5);
-    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42);
+/* Start Screen (Variant B): centered oil logo, title, delicate compass hairline divider */
+.hero {{
+    display: flex; flex-direction: column; align-items: center;
+    text-align: center; padding: 2.3rem 0 0.45rem;
+}}
+.hero > img {{
+    display: block; width: 118px; height: 118px; border-radius: 50%; object-fit: cover;
+    margin: 0 auto 1.25rem;
+    border: 2px solid rgba(230, 146, 58, 0.82);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.38), 0 0 40px rgba(235, 160, 72, 0.22);
     transition: transform 0.25s ease, border-color 0.25s ease;
 }}
-.hero img:hover {{
-    transform: scale(1.03) rotate(-1.5deg);
-    border-color: rgba(212, 175, 55, 0.8);
+.hero > img:hover {{
+    transform: scale(1.04) rotate(-1.5deg);
+    border-color: #F3AE5E;
 }}
-.hero h1 {{ font-size: 2.5rem; font-weight: 600; margin: 0 0 0.5rem; letter-spacing: 0.01em; }}
+.hero h1 {{
+    font-size: 2.55rem; font-weight: 600; margin: 0 0 0.5rem; line-height: 1.15;
+    color: #F6F1E8; letter-spacing: 0.005em;
+}}
 .hero h1 [data-testid="stHeaderActionElements"] {{ display: none; }}
-.hero p {{ margin: 0 auto; max-width: 32rem; font-size: 0.98rem; opacity: 0.75; line-height: 1.5; }}
+.hero p {{
+    margin: 0 auto; max-width: 30rem; font-size: 0.96rem;
+    color: #B6C9CB; line-height: 1.5;
+}}
+.hero-divider {{
+    display: flex; align-items: center; justify-content: center; gap: 0.9rem;
+    width: 100%; max-width: 320px; margin: 1.65rem auto 1.15rem; opacity: 0.8;
+}}
+.hero-divider-line {{
+    height: 1px; flex: 1;
+    background: linear-gradient(to right, transparent, rgba(243, 174, 94, 0.55));
+}}
+.hero-divider-line--right {{
+    background: linear-gradient(to left, transparent, rgba(243, 174, 94, 0.55));
+}}
 
 .examples-label {{
-    text-align: center; font-size: 0.92rem;
-    color: rgba(228, 197, 106, 0.8); margin: 0.4rem 0 0.8rem;
+    text-align: center; font-size: 0.94rem; font-weight: 500;
+    color: #F3AE5E; margin: 0 0 0.95rem; letter-spacing: 0.015em;
 }}
 .st-key-examples button {{
-    background: rgba(19, 35, 54, 0.88);
-    border: 1px solid rgba(212, 175, 55, 0.22);
-    min-height: 5.2rem;
+    background: #243A3D;
+    border: 1px solid rgba(235, 168, 92, 0.30);
+    color: #F6F1E8;
+    min-height: 5.0rem;
     padding: 0.85rem 1rem;
     text-align: center;
     justify-content: center;
     align-items: center;
     line-height: 1.42;
     white-space: normal;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
     transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
 }}
 .st-key-examples button p {{
@@ -309,35 +351,84 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
     white-space: normal;
     overflow: visible;
     text-overflow: clip;
+    font-size: 0.92rem;
 }}
 .st-key-examples button:hover {{
-    border-color: #D4AF37;
-    background: rgba(24, 44, 68, 0.96);
+    border-color: #E6923A;
+    background: #2B4448;
     transform: translateY(-2px);
 }}
 
+/* Sidebar brand + framed still-life vignette */
 .sidebar-brand {{
     display: flex; flex-direction: column; align-items: center; text-align: center;
-    gap: 0.6rem; padding: 0.25rem 0 0.9rem; margin-bottom: 0.2rem;
+    gap: 0.4rem; padding: 0 0 0.55rem; margin-bottom: 0.1rem;
 }}
 .sidebar-brand img {{
-    width: 112px; height: 112px; border-radius: 50%;
-    border: 1.5px solid rgba(212, 175, 55, 0.52);
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
+    width: 90px; height: 90px; border-radius: 50%; object-fit: cover;
+    border: 2px solid rgba(230, 146, 58, 0.8);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
 }}
-.sidebar-brand h2 {{ margin: 0; font-size: 1.35rem; font-weight: 600; }}
+.sidebar-brand h2 {{ margin: 0; font-size: 1.25rem; font-weight: 600; color: #F6F1E8; }}
+.sidebar-vignette {{
+    margin-top: 0.65rem; padding-top: 0.2rem;
+}}
+.sidebar-vignette-frame {{
+    border-radius: 0.8rem; overflow: hidden;
+    border: 1px solid rgba(246, 241, 232, 0.13);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}}
+.sidebar-vignette-frame img {{
+    display: block; width: 100%; height: 98px; object-fit: cover; object-position: center;
+    opacity: 0.92;
+}}
+.sidebar-vignette p {{
+    margin: 0.45rem 0 0; text-align: center; font-size: 0.68rem;
+    color: rgba(184, 204, 208, 0.6); letter-spacing: 0.04em;
+}}
 
+/* Quiet editorial chat messages (no box-on-box!) */
 [data-testid="stChatMessage"] {{
-    background: rgba(19, 35, 54, 0.90);
-    backdrop-filter: blur(2px);
-    border: 1px solid rgba(212, 175, 55, 0.12);
-    border-radius: 0.85rem;
-    padding: 0.85rem 1rem;
-    margin-bottom: 0.55rem;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0.35rem 0 !important;
+    margin-bottom: 0.9rem;
+}}
+/* User prompt: right-aligned RumX pine-petrol pill */
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {{
+    background: #243A3D !important;
+    border: 1px solid rgba(235, 168, 92, 0.30) !important;
+    border-radius: 1.05rem 1.05rem 0.25rem 1.05rem !important;
+    padding: 0.65rem 1.05rem !important;
+    width: fit-content;
+    max-width: 82%;
+    margin-left: auto;
+    margin-bottom: 1.2rem;
+}}
+[data-testid="stChatMessageAvatarUser"] {{
+    display: none !important;
+}}
+/* Assistant reply: open editorial text with circular oil-painted avatar */
+[data-testid="stChatMessage"]:has(img[data-testid="stChatMessageAvatarImage"]) {{
+    gap: 0.9rem;
+    align-items: flex-start;
+}}
+@media (min-width: 1080px) {{
+    /* Optical balance on wide desktops: compensate for assistant avatar width so text centers cleanly */
+    [data-testid="stAppViewContainer"]:not(:has(section[data-testid="stSidebar"][data-collapsed="false"])) [data-testid="stChatMessage"] {{
+        transform: translateX(-18px);
+    }}
 }}
 [data-testid="stChatMessageContent"] {{
-    margin: auto 0;
+    margin: 0;
     padding-top: 0;
+    color: #F6F1E8;
+    line-height: 1.66;
+}}
+[data-testid="stChatMessageContent"] strong {{
+    color: #F5D598;
+    font-weight: 600;
 }}
 [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] {{
     margin: 0;
@@ -348,29 +439,128 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
 [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] > p:last-child {{
     margin-bottom: 0;
 }}
-[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] > p:only-child {{
-    line-height: 1.3;
-    transform: translateY(-2px);
-}}
-.sources-sep {{
-    border: none; height: 1px;
-    background: linear-gradient(90deg, rgba(212, 175, 55, 0.4), rgba(238, 242, 246, 0.08));
-    margin: 0.57rem 0 0.4rem;
-}}
 img[data-testid="stChatMessageAvatarImage"] {{
-    border-radius: 50%;
-    border: 1px solid rgba(212, 175, 55, 0.4);
+    width: 38px !important;
+    height: 38px !important;
+    border-radius: 50% !important;
+    object-fit: cover !important;
+    border: 1.5px solid rgba(230, 146, 58, 0.82) !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
 }}
+
+/* Column-aligned tabular sources (no glowing pills, no emojis, no "ab" before prices) */
+.sources-block {{
+    margin-top: 1.15rem;
+    padding-top: 0.72rem;
+    border-top: 1px solid rgba(246, 241, 232, 0.14);
+}}
+.sources-block--nested {{
+    margin-top: 0.25rem;
+    padding-top: 0;
+    border-top: none;
+}}
+.sources-head {{
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding-bottom: 0.42rem;
+    font-size: 0.67rem;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    font-weight: 600;
+    color: rgba(184, 204, 208, 0.78);
+}}
+.sources-list {{
+    border-top: 1px solid rgba(246, 241, 232, 0.10);
+}}
+.sources-row {{
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.46rem 0;
+    border-bottom: 1px solid rgba(246, 241, 232, 0.09);
+    font-size: 0.86rem;
+    line-height: 1.35;
+}}
+.sources-row:last-child {{
+    border-bottom: none;
+}}
+.sources-name {{
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}}
+.sources-idx {{
+    display: inline-block;
+    min-width: 1.15rem;
+    color: #F3AE5E;
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+}}
+.sources-name a {{
+    color: #F2CC87 !important;
+    text-decoration: none !important;
+    font-weight: 500;
+    transition: color 0.16s ease;
+}}
+.sources-name a::after {{
+    content: " ↗";
+    display: inline-block;
+    font-size: 0.72em;
+    color: rgba(242, 204, 135, 0.55);
+    transition: transform 0.16s ease, color 0.16s ease;
+}}
+.sources-name a:hover {{
+    color: #FFD996 !important;
+    text-decoration: underline !important;
+    text-decoration-color: rgba(255, 217, 150, 0.55) !important;
+    text-underline-offset: 3px;
+}}
+.sources-name a:hover::after {{
+    color: #FFD996;
+    transform: translate(1.5px, -1.5px);
+}}
+.sources-tag {{
+    display: inline-block;
+    margin-right: 0.35rem;
+    font-size: 0.68rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #F3AE5E;
+}}
+.sources-meta {{
+    display: grid;
+    grid-template-columns: 3.6rem 3.3rem 2.9rem 3.0rem;
+    gap: 0.5rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.82rem;
+    color: #B8CCD0;
+    flex-shrink: 0;
+}}
+.sources-meta .sources-score {{
+    color: #F6F1E8;
+    font-weight: 600;
+}}
+.sources-meta .sources-empty {{
+    opacity: 0.42;
+}}
+
+/* Thinking indicator & startup splash */
 .thinking {{
     display: flex; align-items: center; gap: 0.65rem;
     height: 2rem; margin: 0; padding: 0;
     font-size: 0.94rem; line-height: 1;
-    color: rgba(238, 242, 246, 0.78);
+    color: rgba(246, 241, 232, 0.82);
 }}
 .thinking-spinner {{
     width: 15px; height: 15px; flex-shrink: 0;
-    border: 2px solid rgba(212, 175, 55, 0.25);
-    border-top-color: #D4AF37;
+    border: 2px solid rgba(230, 146, 58, 0.25);
+    border-top-color: #E6923A;
     border-radius: 50%;
     animation: rum-spin 0.8s linear infinite;
 }}
@@ -383,39 +573,41 @@ img[data-testid="stChatMessageAvatarImage"] {{
 }}
 .splash-ring::before {{
     content: ""; position: absolute; inset: 0; border-radius: 50%;
-    border: 2px solid rgba(212, 175, 55, 0.16);
-    border-top-color: #D4AF37;
+    border: 2px solid rgba(230, 146, 58, 0.18);
+    border-top-color: #E6923A;
     animation: rum-spin 1.6s linear infinite;
 }}
 .splash-ring img {{
-    width: 148px; height: 148px; border-radius: 50%;
+    width: 148px; height: 148px; border-radius: 50%; object-fit: cover;
     box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
 }}
-.splash h1 {{ font-size: 2.35rem; font-weight: 600; margin: 0 0 0.5rem; }}
-.splash p {{ font-size: 0.96rem; color: rgba(228, 197, 106, 0.8); margin: 0; }}
-[data-testid="stChatMessageAvatarUser"] {{
-    background-color: #1A2F47 !important;
-    color: #E4C56A !important;
-    border: 1px solid rgba(212, 175, 55, 0.4);
-    border-radius: 50% !important;
-}}
-[data-testid="stChatMessageAvatarUser"] * {{
-    color: #E4C56A !important;
-}}
+.splash h1 {{ font-size: 2.35rem; font-weight: 600; margin: 0 0 0.5rem; color: #F6F1E8; }}
+.splash p {{ font-size: 0.96rem; color: #F3AE5E; margin: 0; }}
+
 /* citation numbers in answers (the only links with a tooltip title) */
 [data-testid="stChatMessage"] a[title] {{
+    color: #F3AE5E !important;
     text-decoration: none;
     font-weight: 600;
     padding: 0 1px;
 }}
 /* the frame that holds the helper script takes no room */
 [data-testid="stElementContainer"]:has([data-testid="stIFrame"]) {{ display: none; }}
+
 @media (max-width: 640px) {{
-    [data-testid="stMainBlockContainer"] {{ padding-top: 3.2rem; }}
-    .hero {{ padding: 0.6rem 0 1.2rem; }}
-    .hero img {{ width: 116px; height: 116px; margin-bottom: 0.9rem; }}
-    .st-key-examples button {{ min-height: 4.3rem; padding: 0.7rem 0.9rem; }}
-    [data-testid="stBottomBlockContainer"] {{ padding-bottom: 3.1rem !important; }}
+    [data-testid="stMainBlockContainer"] {{ padding-top: 2.8rem; }}
+    .hero {{ padding: 1.0rem 0 0.35rem; }}
+    .hero > img {{ width: 102px; height: 102px; margin-bottom: 0.95rem; }}
+    .hero h1 {{ font-size: 2.05rem; }}
+    .hero-divider {{ margin: 1.2rem auto 0.85rem; }}
+    .st-key-examples button {{ min-height: 4.1rem; padding: 0.7rem 0.9rem; }}
+    [data-testid="stBottomBlockContainer"] {{ padding-bottom: 3.15rem !important; }}
+    .sources-meta {{
+        grid-template-columns: 3.1rem 2.85rem 2.45rem 2.65rem;
+        gap: 0.32rem;
+        font-size: 0.76rem;
+    }}
+    .sources-row {{ font-size: 0.8rem; gap: 0.4rem; }}
     .disclaimer {{
         bottom: 0.38rem; padding: 0 124px 0 16px;
         text-align: center; font-size: 0.68rem; line-height: 1.3;
@@ -424,10 +616,6 @@ img[data-testid="stChatMessageAvatarImage"] {{
 }}
 </style>
 """
-
-
-def _data_uri(path: Path, mime: str) -> str:
-    return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -497,30 +685,69 @@ def render(answer: str, sources) -> str:
     return CITATION.sub(link, answer.replace("$", "\\$"))  # "$" would start a formula
 
 
-def source_line(s) -> str:
+def _source_row_html(s, idx: int | None = None) -> str:
+    idx_html = f'<span class="sources-idx">{idx}</span>' if idx is not None else ""
+    url = html.escape(s.url, quote=True)
+    name = html.escape(s.name)
     if s.kind == "forum":
-        return f"💬 Forum: [{s.name}]({s.url})"
-    price = f"ab {s.price_eur:.0f} €" if s.price_eur else "kein Angebot"
-    # getattr: answers kept in the chat from before an update have sources without them
+        return (
+            f'<div class="sources-row">'
+            f'<div class="sources-name">{idx_html}'
+            f'<span class="sources-tag">Forum</span>'
+            f'<a href="{url}" target="_blank" rel="noopener noreferrer">{name}</a></div>'
+            f'</div>'
+        )
     ratings = getattr(s, "ratings", None)
-    votes = f" ({ratings} Bewertungen)" if s.rating and ratings else ""
-    extra = "".join(f" · {x}" for x in (getattr(s, "years", lambda: "")(), s.strength()) if x)
-    return f"🥃 [{s.name}]({s.url}) · {s.score()}{votes} · {price}{extra}"
+    score_txt = f"{s.rating:g}/10".replace(".", ",") if s.rating else "—"
+    score_cls = "sources-score" if s.rating else "sources-empty"
+    score_tip = f' title="{ratings} Bewertungen"' if s.rating and ratings else ""
+    price_txt = f"{s.price_eur:.0f} €" if s.price_eur else "—"
+    price_cls = "" if s.price_eur else ' class="sources-empty"'
+    age_val = getattr(s, "age", None)
+    age_txt = f"{age_val:g} J.".replace(".", ",") if age_val else "—"
+    age_cls = "" if age_val else ' class="sources-empty"'
+    abv_val = getattr(s, "abv", None)
+    abv_txt = f"{abv_val:g} %".replace(".", ",") if abv_val else "—"
+    abv_cls = "" if abv_val else ' class="sources-empty"'
+    return (
+        f'<div class="sources-row">'
+        f'<div class="sources-name">{idx_html}'
+        f'<a href="{url}" target="_blank" rel="noopener noreferrer">{name}</a></div>'
+        f'<div class="sources-meta">'
+        f'<span class="{score_cls}"{score_tip}>{score_txt}</span>'
+        f'<span{price_cls}>{price_txt}</span>'
+        f'<span{age_cls}>{age_txt}</span>'
+        f'<span{abv_cls}>{abv_txt}</span>'
+        f'</div></div>'
+    )
+
+
+def _sources_table_html(items, order: dict[str, int] | None = None, nested: bool = False) -> str:
+    has_rums = any(s.kind != "forum" for s in items)
+    meta_head = (
+        '<div class="sources-meta"><span>Wertung</span><span>Preis</span>'
+        '<span>Alter</span><span>Alk.</span></div>'
+        if has_rums else ""
+    )
+    head = (
+        "" if nested
+        else f'<div class="sources-head"><span>Quellen</span>{meta_head}</div>'
+    )
+    rows = "".join(_source_row_html(s, order[s.ref] if order else None) for s in items)
+    cls = "sources-block sources-block--nested" if nested else "sources-block"
+    return f'<div class="{cls}">{head}<div class="sources-list">{rows}</div></div>'
 
 
 def show_sources(sources, answer: str) -> None:
     order = numbers(answer)
     cited = sorted((s for s in sources if s.ref in order), key=lambda s: order[s.ref])
     others = [s for s in sources if s.ref not in order]
-    if cited or others:
-        st.markdown('<hr class="sources-sep">', unsafe_allow_html=True)
-    if cited:  # numbered like the small numbers in the answer
-        st.markdown("**Quellen**\n\n" + "\n".join(f"{order[s.ref]}. {source_line(s)}"
-                                                  for s in cited))
+    if cited:
+        st.markdown(_sources_table_html(cited, order=order), unsafe_allow_html=True)
     if others:
         with st.expander("Weitere Treffer der Suche"):
             st.caption("Gefunden, aber in der Antwort nicht verwendet.")
-            st.markdown("\n".join(f"- {source_line(s)}" for s in others))
+            st.markdown(_sources_table_html(others, nested=True), unsafe_allow_html=True)
 
 
 def error_hint(e: Exception, provider: str) -> str:
@@ -566,13 +793,18 @@ def count_question() -> int:
 st.set_page_config(page_title="Rum-Sommelier", page_icon=str(LOGO_PATH),
                    initial_sidebar_state="collapsed")
 st.markdown(CSS, unsafe_allow_html=True)
-LOGO_URI = _data_uri(LOGO_PATH, "image/png")
-SWIRL_URI = _data_uri(SWIRL_PATH, "image/webp")
 HERO_HTML = (
     f'<div class="hero">'
     f'<img src="{LOGO_URI}" alt="Rum-Sommelier">'
     f'<h1>Rum-Sommelier</h1>'
     f'<p>{SUBTITLE}</p>'
+    f'<div class="hero-divider" aria-hidden="true">'
+    f'<span class="hero-divider-line"></span>'
+    f'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#F3AE5E" stroke-width="1.4">'
+    f'<polygon points="12,2 14.3,9.7 22,12 14.3,14.3 12,22 9.7,14.3 2,12 9.7,9.7" '
+    f'fill="rgba(243,174,94,0.22)"/></svg>'
+    f'<span class="hero-divider-line hero-divider-line--right"></span>'
+    f'</div>'
     f'</div>'
 )
 SIDEBAR_BRAND_HTML = (
@@ -581,9 +813,17 @@ SIDEBAR_BRAND_HTML = (
     f'<h2>Rum-Sommelier</h2>'
     f'</div>'
 )
+SIDEBAR_VIGNETTE_HTML = (
+    f'<div class="sidebar-vignette">'
+    f'<div class="sidebar-vignette-frame">'
+    f'<img src="{SIDEBAR_SCENE_URI}" alt="Rum-Stillleben">'
+    f'</div>'
+    f'<p>Tasting Notes · Community-Wissen</p>'
+    f'</div>'
+)
 SPLASH_HTML = (
     f'<div class="splash">'
-    f'<div class="splash-ring"><img src="{SWIRL_URI}" alt="Rum-Sommelier"></div>'
+    f'<div class="splash-ring"><img src="{LOGO_URI}" alt="Rum-Sommelier"></div>'
     f'<h1>Rum-Sommelier</h1>'
     f'<p>Das Glas wird schon mal geschwenkt ...</p>'
     f'</div>'
@@ -717,6 +957,7 @@ with st.sidebar:
     model = st.selectbox("Modell", options, index=default_model, key=f"model_{provider}")
     if provider == "ollama":
         st.caption("Läuft auf deinem Rechner, kostenlos. Braucht eine laufende Ollama-App.")
+    st.markdown(SIDEBAR_VIGNETTE_HTML, unsafe_allow_html=True)
 
 # Helper script (character limit threshold, disclaimer + Easter egg, auto-scroll on send).
 # Placed at a fixed slot BEFORE the message list with static content so Streamlit never
