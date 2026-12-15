@@ -10,9 +10,10 @@ while, Streamlit has to wake it up first)
 
 Example questions:
 
-- "Was halten Kenner vom Don Papa?"
+- "Was sagt die Community zum Don Papa?"
 - "Funky Jamaica-Rum für einen Mai Tai, unter 30 €" → and then "zu teuer" or "und stärker?"
 - "Was hat bei den RumX Awards bis 50 € gewonnen?"
+- "Welches Land schmeckt am meisten nach Bleistift?"
 - "Etwas wie Smith & Cross, aber pur trinkbar"
 
 Every answer cites its sources (rum pages and forum threads), so each claim can be checked
@@ -35,9 +36,10 @@ chunks whole, so every chunk starts with who wrote it, their rating and how expe
 they are. Numbers like price, alcohol content, age and number of ratings are stored as
 metadata, not embedded: embeddings can't compare numbers.
 
-**Understand.** A first, small LLM call turns the message into JSON: an English search
+**Understand.** A first LLM call turns the message into JSON: an English search
 query (the reviews are English, most questions German), the intent (recommendation,
-question about a rum, general question, off-topic) and the wishes (budget, "günstig",
+question about a rum, general question, off-topic, or too unclear, which gets a question
+back) and the wishes (budget, "günstig",
 strength, age, origin, cane juice or molasses, what it's for, rums named or referred to).
 Follow-ups like "zu teuer" or "noch stärker" are worked out in code from the rums suggested
 last.
@@ -46,19 +48,22 @@ last.
 merged by reciprocal rank fusion, counting each rum by its best chunk. The wishes then
 re-rank about 20 candidates instead of filtering them, so a rum slightly over budget can
 still come as an "a few euros more" tip. "Cheap" or "strong" are measured against all rums,
-not just the candidates.
+not just the candidates. If a forum thread matches the question, the rums its members
+recommend join the candidates, so the answer can pass on their advice with real bottles.
 
 **Answer.** For each picked rum the model gets its profile and the reviews that fit the
-question best, grouped under one heading with the key facts in words. The answer is
-checked after generation: citations are repaired and moved next to the rum's name, ids the
-model was not given are dropped, and an answer in the wrong language is written again.
+question best, grouped under one heading with the key facts in words. The answer streams
+in as it is written and is checked as it goes: citations are repaired and moved next to the
+rum's name, which the app turns into a link to the rum's RumX page; ids the model was not
+given are dropped, and an answer in the wrong language is written again.
 
 ## Design decisions
 
 - **Code computes, the model writes.** RAG only sees a handful of retrieved notes. Anything
   that needs all the data is done in code and handed to the model as a fact: who won the
-  most RumX awards, whether a rating is high *for its price*, whether experienced and new
-  reviewers disagree about a rum.
+  most RumX awards, the strongest or best-rated rum of all, whether a rating is high *for
+  its price*, whether experts and beginners disagree about a rum, which country's reviews
+  mention pencil shavings most often (counted over all reviews).
 - **Re-ranking over hard filters.** A misread wish only changes the order, never empties
   the result. Stated limits ("unter 40 €", "mindestens 55 %") are still strict as long as
   some rums meet them; if none do, the answer says so.
@@ -68,9 +73,10 @@ model was not given are dropped, and an answer in the wrong language is written 
 - **Keyword search without the common words.** Postgres ranks full-text hits by frequency,
   so words found in most texts ("rum", "notes") are left out of the keyword query and the
   rare ones (names, places, marks) decide.
-- **Any model.** Ollama (local), Claude, OpenAI or Gemini, chosen in `.env` or in the app.
-  The hosted demo runs on a free model with a paid fallback when it is overloaded, and a
-  daily question limit.
+- **Any model.** Ollama (local), Claude, OpenAI or Gemini, chosen in `.env` or in the app;
+  the understanding step can run on a different model than the answer (`UNDERSTAND_LLM`).
+  The hosted demo uses Gemini, falls back to another model when one is overloaded, and has
+  a daily question limit.
 
 ## Testing the answers
 
@@ -78,8 +84,10 @@ model was not given are dropped, and an answer in the wrong language is written 
 Markdown file: the answer, the understood wishes, which sources were cited and which were
 found but not used, and the full context the model saw. The cases cover grounding (no facts
 that are not in the notes), rums that don't exist, wrong premises, prompt injection,
-follow-ups across several messages and language switches. `--questions FILE` runs your own
-list, `--bare` asks the same model without RAG for comparison.
+follow-ups across several messages and language switches. Each question also lists the
+time per step and which safety nets fired (a JSON retry, a repaired citation ...), so a
+prompt change that leans on them more shows up. `--questions FILE` runs your own list,
+`--bare` asks the same model without RAG for comparison.
 
 ## Keeping the data current
 
