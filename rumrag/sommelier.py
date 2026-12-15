@@ -31,7 +31,8 @@ from .awards import PLACES, WINNERS, Awards
 from .names import NameIndex, words
 from . import config
 from .setup import engine, load_index, make_llm
-from .wishes import (ANCHOR, LIMITS, MIN_RATINGS, NORMAL_PRICE, RUM_MIN_ABV, STEP_UP, Population, Wishes, format_history,
+from .wishes import (ANCHOR, LIMITS, MIN_RATINGS, NORMAL_PRICE, RUM_MIN_ABV, STEP_UP, VALUE_NEAR,
+                     Population, Wishes, diverse, format_history,
                      looks_german, parse_wishes, rank, understand_prompt)
 
 log = logging.getLogger("rum-sommelier")
@@ -730,6 +731,7 @@ def _eq(key, value):
     return MetadataFilter(key=key, value=value, operator=FilterOperator.EQ)
 
 
+
 class Sommelier:
     def __init__(self) -> None:
         self.index = load_index()
@@ -1363,6 +1365,8 @@ class Sommelier:
         it, weighted more the dearer the rum (one step for each doubling of the price), so
         a 393 € rum at 5.8 where 8.5 is usual comes before an 18 € one at 3.4 and before a
         3,000 € one at 8.7 where 9.0 is usual ("teure Flops", "überteuert").
+        The best are varied among near ties (see diverse): white agricoles would fill the
+        whole list, cheap because nothing is stored for years, though aged bargains exist.
         "both" alternates best and worst."""
         from sqlalchemy import text
         where = ["metadata_->>'kind' = 'rum'", "metadata_->>'part' = 'profile'",
@@ -1388,14 +1392,19 @@ class Sommelier:
         with self.index.vector_store._engine.connect() as conn:
             rows = conn.execute(text(
                 "SELECT DISTINCT metadata_->>'ref', (metadata_->>'price_eur')::float, "
-                "(metadata_->>'rating')::float, (metadata_->>'ratings')::float "
+                "(metadata_->>'rating')::float, (metadata_->>'ratings')::float, "
+                "metadata_->>'distillery', metadata_->>'country', metadata_->>'material', "
+                "(metadata_->>'age')::float "
                 f"FROM data_{config.TABLE} WHERE {' AND '.join(where)}"), params).all()
-        scored = []
-        for ref, price, rating, ratings in rows:
+        scored, meta = [], {}
+        for ref, price, rating, ratings, distillery, country, material, age in rows:
             gap = self.population.gap(price, rating)
             if gap is not None:
                 scored.append((gap, price, ratings, ref))
-        best = [ref for *_, ref in sorted(scored, key=lambda s: (-s[0], -s[2]))]
+                meta[ref] = {"distillery": distillery, "country": country,
+                             "material": material, "age": age}
+        best = diverse([ref for *_, ref in sorted(scored, key=lambda s: (-s[0], -s[2]))],
+                       {ref: gap for gap, *_, ref in scored}, meta, VALUE_NEAR, PLACES)
         worst = [ref for *_, ref in sorted((s for s in scored if s[0] < 0),
                                            key=lambda s: s[0] * log2(1 + s[1] / NORMAL_PRICE))]
         way = wishes.superlative["way"]

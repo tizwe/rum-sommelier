@@ -254,6 +254,11 @@ POOR = 0.4      # minus this for the first rating point below POOR_BELOW, less f
 # counts only rums that at least this many members rated
 MIN_RATINGS = 20
 POOR_BELOW = 0.25  # ... the rating quantile of all rums where that starts (the bottom quarter)
+# Scores this close count as a tie, where a list prefers a rum unlike those already in it
+# (see diverse): in rank() a tenth of the range between the best and worst text match, ...
+NEAR = 0.1
+VALUE_NEAR = 0.5  # ... in a value ranking (points above the typical rating) half a point
+ALIKE = ("distillery", "country", "material")  # traits that make two rums the same kind
 # A step relative to the rums suggested last ("zu teuer", "noch stärker", "jünger") moves
 # these limits; the soft wish of the same kind is then replaced by the step (see follow).
 AROUND = 0.2  # "um die 40 €" -> 32 to 48 €
@@ -786,6 +791,31 @@ def _price_fit(price: float, prices: list[float], w: Wishes) -> float | None:
     return _percentile(price, prices)
 
 
+def shared(a: dict, b: dict) -> int:
+    """How many traits two rums share: distillery, country, base material, and whether they
+    carry an age statement or not (white rums and young blends have none)."""
+    same = sum(1 for k in ALIKE
+               if a.get(k) and str(a[k]).lower() == str(b.get(k) or "").lower())
+    return same + (((a.get("age") or 0) > 0) == ((b.get("age") or 0) > 0))
+
+
+def diverse(order: list[str], score: dict[str, float], meta: dict[str, dict], near: float,
+            n: int | None = None) -> list[str]:
+    """order (best score first), but among rums within near of the best one left, the one
+    least like those already chosen comes next. Near-equal scores otherwise clump: the best
+    value for money were all white agricoles, though aged rums nearly as good exist. A
+    clearly better rum always comes first."""
+    left, picked = list(order), []
+    while left and (n is None or len(picked) < n):
+        top = score[left[0]]
+        ties = [r for r in left if score[r] >= top - near]
+        pick = min(ties, key=lambda r: max((shared(meta[r], meta[p]) for p in picked),
+                                           default=0))
+        picked.append(pick)
+        left.remove(pick)
+    return picked
+
+
 def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
          n: int, population: Population | None = None,
          fits: dict[str, float] | None = None,
@@ -869,14 +899,18 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
             s += PRIOR * _percentile(count[ref], all_counts)
         return s
 
-    ordered = sorted(relevance, key=score, reverse=True)
+    scores = {ref: score(ref) for ref in relevance}
+    ordered = sorted(relevance, key=scores.get, reverse=True)
 
     def best(refs: list[str]) -> list[str]:
-        """The n best; with a wish for variety one per country first (the country stands in
-        for the style, which the data does not have: two Saint Lucia rums in a flight of
+        """The n best, among near ties varied (see diverse); a ranked list they asked about
+        keeps its order. With a wish for variety one per country first (the country stands
+        in for the style, which the data does not have: two Saint Lucia rums in a flight of
         "completely different styles" were the same thing twice), then the next best."""
-        if not w.variety:
+        if listed:
             return refs[:n]
+        if not w.variety:
+            return diverse(refs, scores, meta, NEAR, n)
         seen, varied = set(), []
         for ref in refs:
             country = (meta[ref].get("country") or "").lower() or ref  # unknown: its own
