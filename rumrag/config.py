@@ -28,23 +28,23 @@ PROVIDERS = {
     "ollama": "qwen3.5:4b",
     "anthropic": "claude-haiku-5-5",
     "openai": "gpt-5.4-mini",
-    "gemini": "gemini-3.7-flash",
+    "gemini": "gemini-3.7-flash@low",  # @low: little thinking (setup.make_llm)
 }
 # Models offered in the app's dropdown, cheapest first. For Ollama the app lists the models
 # installed on this computer instead. A model set as LLM_MODEL in .env is always offered too.
 MODEL_CHOICES = {
     "anthropic": ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
     "openai": ["gpt-5.4-nano", "gpt-5.4-mini", "gpt-5.5"],
-    "gemini": ["gemini-3.5-flash-lite", "gemini-3.7-flash"],
+    "gemini": ["gemini-3.5-flash-lite", "gemini-3.7-flash@low"],
 }
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")
 LLM_MODEL = os.getenv("LLM_MODEL") or PROVIDERS.get(LLM_PROVIDER)
-# Optional: another model for the first step, which only turns the message into search
-# wishes (a short JSON), e.g. "gemini:gemini-3.5-flash-lite" (free) while Haiku writes the
-# answers. Empty: the answer's model does both.
 # How experienced a reviewer is, by how many rums they have rated on RumX: 28 members have
 # rated 1,000 or more (they write 45 % of the named reviews), 153 at least 200.
 EXPERT, BEGINNER = 1000, 200
+# Optional: another model for the first step, which only turns the message into search
+# wishes (a short JSON), e.g. "gemini:gemini-4-hydrogen@low" while a cheaper model writes the
+# answers. Empty: the answer's model does both.
 UNDERSTAND_LLM = (tuple(os.getenv("UNDERSTAND_LLM", "").split(":", 1))
                   if ":" in os.getenv("UNDERSTAND_LLM", "") else None)
 OLLAMA_CONTEXT = int(os.getenv("OLLAMA_CONTEXT", "16384"))  # tokens; our prompts are ~7k

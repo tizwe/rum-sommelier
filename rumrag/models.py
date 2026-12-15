@@ -45,7 +45,9 @@ def served_models(provider: str, api_key: str | None) -> set[str] | None:
 
 
 def _is_served(model: str, served: set[str]) -> bool:
-    # some providers list dated snapshots ("...-20261015") next to or instead of the alias
+    # some providers list dated snapshots ("...-20261015") next to or instead of the alias;
+    # "@low" is our thinking level, not part of the name
+    model = model.partition("@")[0]
     return model in served or any(s.startswith(model + "-20") for s in served)
 
 

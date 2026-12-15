@@ -2,7 +2,7 @@
 the answer, the search query, which sources were cited and what the model got to read.
 The file is meant for reading through, to find weak spots in the prompt and the retrieval.
 
-    python -m rumrag probe --provider gemini --model gemini-3.5-flash-lite
+    python -m rumrag probe --provider gemini --model gemini-3.7-flash@low
     python -m rumrag probe --questions my-questions.py   # your own list, same format
     python -m rumrag probe --bare ...   # the same questions to the model alone, to compare
 
