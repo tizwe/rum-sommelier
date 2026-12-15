@@ -1178,34 +1178,49 @@ def _run_with_ticker(fn, slot, phrases: list[str], interval: float = 3.7,
     return result[0]
 
 
-@st.cache_resource(show_spinner=False)
-def sommelier():
+def code_version() -> int:
+    """Changes with every update of the rumrag package (a push). Streamlit re-imports changed
+    modules, but an object it keeps in its cache still comes from the old code ("ask() got an
+    unexpected keyword argument"); with this in the cache key it is built anew."""
+    return max(p.stat().st_mtime_ns for p in (Path(__file__).parent / "rumrag").glob("*.py"))
+
+
+@st.cache_resource(show_spinner=False, max_entries=1)  # the old one is dropped
+def _sommelier(version: int):
     from rumrag.sommelier import Sommelier
     return Sommelier()
 
 
+def sommelier():
+    return _sommelier(code_version())
+
+
 @st.cache_resource(show_spinner=False, max_entries=8)
-def owner_llm(provider: str, model: str):
-    """A model on the owner's keys, built once and shared: a new client for every question
-    would open a new connection to the provider each time (~0.1-0.3 s per call). Models on a
-    visitor's own key are built per question, so their key is not kept."""
+def _owner_llm(provider: str, model: str, version: int):
     from rumrag.setup import make_llm
     return make_llm(provider, model)
 
 
-@st.cache_resource(show_spinner=False)
-def _warmup_state() -> dict[str, bool]:
+def owner_llm(provider: str, model: str):
+    """A model on the owner's keys, built once and shared: a new client for every question
+    would open a new connection to the provider each time (~0.1-0.3 s per call). Models on a
+    visitor's own key are built per question, so their key is not kept."""
+    return _owner_llm(provider, model, code_version())
+
+
+@st.cache_resource(show_spinner=False, max_entries=1)
+def _warmup_state(version: int) -> dict[str, bool]:
     return {"ready": False}
 
 
 # Warm up the embedding model and Postgres name index once on server cold start,
 # so the first question never gets interrupted by a second "Lade Modell und Index" box.
-if not _warmup_state()["ready"]:
+if not _warmup_state(code_version())["ready"]:
     splash = st.empty()
     splash.markdown(SPLASH_HTML, unsafe_allow_html=True)
     try:
         sommelier()
-        _warmup_state()["ready"] = True
+        _warmup_state(code_version())["ready"] = True
     except Exception:  # e.g. DB offline: still show the app, the error appears when asking
         pass
     splash.empty()
