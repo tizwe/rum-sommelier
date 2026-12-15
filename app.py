@@ -5,6 +5,7 @@ import logging
 import os
 import random
 import re
+import sys
 import threading
 import time
 import urllib.parse
@@ -1280,14 +1281,18 @@ def _run_with_ticker(fn, slot, phrases: list[str], interval: float = 3.7,
 
 
 def code_version() -> int:
-    """Changes with every update of the rumrag package (a push). Streamlit re-imports changed
-    modules, but an object it keeps in its cache still comes from the old code ("ask() got an
-    unexpected keyword argument"); with this in the cache key it is built anew."""
+    """Changes with every update of the rumrag package (a push). Objects kept in the cache
+    are built anew with it in their key ("ask() got an unexpected keyword argument")."""
     return max(p.stat().st_mtime_ns for p in (Path(__file__).parent / "rumrag").glob("*.py"))
 
 
 @st.cache_resource(show_spinner=False, max_entries=1)  # the old one is dropped
 def _sommelier(version: int):
+    # On Streamlit Cloud a push does not re-import the package: the new Sommelier was built
+    # from the old modules (the value ranking still gave two white rums after its fix). So
+    # the package is imported afresh; sessions still running keep the old modules they have.
+    for name in [m for m in sys.modules if m == "rumrag" or m.startswith("rumrag.")]:
+        del sys.modules[name]
     from rumrag.sommelier import Sommelier
     return Sommelier()
 
