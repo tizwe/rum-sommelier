@@ -57,7 +57,7 @@ I18N: dict[str, dict] = {
             "Süß und weich für Einsteiger, um die 30\u00a0€",
             "Was sagt die Community zum Don\u00a0Papa?",
             "Welcher Rum eignet sich zum Backen?",
-            "Von welchem teuren Rum sollte ich die Finger lassen?",
+            "Welche teuren Rums enttäuschen?",
         ],
         "chat_placeholder": "Was magst du? Aromen, Anlass, Budget ...",
         "new_chat": "Neuer Chat",
@@ -71,6 +71,7 @@ I18N: dict[str, dict] = {
         "ollama_caption": "Läuft auf deinem Rechner, kostenlos. Braucht eine laufende Ollama-App.",
         "vignette_caption": "Tasting Notes · Community-Wissen",
         "splash_text": "Das Glas wird schon mal geschwenkt ...",
+        "splash_update": "Frisch verbessert: Ein Update wird gerade eingespielt, gleich geht's weiter ...",
         "tech_details": "Technische Details",
         "sources": "Quellen",
         "col_rating": "Wertung",
@@ -140,7 +141,7 @@ I18N: dict[str, dict] = {
             "Sweet and smooth for beginners, around €30",
             "What does the community say about Don\u00a0Papa?",
             "Which rum is good for baking?",
-            "Which expensive rum should I keep my hands off?",
+            "Which expensive rums disappoint?",
         ],
         "chat_placeholder": "What do you like? Flavors, occasion, budget ...",
         "new_chat": "New chat",
@@ -154,6 +155,7 @@ I18N: dict[str, dict] = {
         "ollama_caption": "Runs locally on your machine for free. Requires a running Ollama app.",
         "vignette_caption": "Tasting Notes · Community Wisdom",
         "splash_text": "Swirling the glass ...",
+        "splash_update": "Freshly improved: an update is being installed, back in a moment ...",
         "tech_details": "Technical details",
         "sources": "Sources",
         "col_rating": "Rating",
@@ -853,7 +855,13 @@ img[data-testid="stChatMessageAvatarImage"] {{
     animation: rum-spin 0.8s linear infinite;
 }}
 @keyframes rum-spin {{ to {{ transform: rotate(360deg); }} }}
-.splash {{ text-align: center; padding: 5rem 0 2rem; }}
+/* over the whole window: after an update the old page is still there underneath */
+.splash {{
+    position: fixed; inset: 0; z-index: 999999;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 0 1.5rem;
+    background: rgba(28, 46, 48, 0.94); backdrop-filter: blur(6px);
+}}
 .splash-ring {{
     position: relative; width: 164px; height: 164px;
     margin: 0 auto 1.4rem;
@@ -1190,13 +1198,14 @@ SIDEBAR_VIGNETTE_HTML = (
     f'<p>{T["vignette_caption"]}</p>'
     f'</div>'
 )
-SPLASH_HTML = (
-    f'<div class="splash">'
-    f'<div class="splash-ring"><img src="{LOGO_URI}" alt="Rum-Sommelier"></div>'
-    f'<h1>Rum-Sommelier</h1>'
-    f'<p>{T["splash_text"]}</p>'
-    f'</div>'
-)
+def splash_html(text: str) -> str:
+    return (
+        f'<div class="splash">'
+        f'<div class="splash-ring"><img src="{LOGO_URI}" alt="Rum-Sommelier"></div>'
+        f'<h1>Rum-Sommelier</h1>'
+        f'<p>{text}</p>'
+        f'</div>'
+    )
 
 
 class LimitReached(Exception):
@@ -1283,14 +1292,23 @@ def _warmup_state(version: int) -> dict[str, bool]:
     return {"ready": False}
 
 
+@st.cache_resource(show_spinner=False)
+def _server() -> dict[str, bool]:
+    """Lives as long as the server process: whether it has warmed up before, so a warm-up
+    after a push says that an update is coming in (not a cold start)."""
+    return {"warmed": False}
+
+
 # Warm up the embedding model and Postgres name index once on server cold start,
 # so the first question never gets interrupted by a second "Lade Modell und Index" box.
 if not _warmup_state(code_version())["ready"]:
     splash = st.empty()
-    splash.markdown(SPLASH_HTML, unsafe_allow_html=True)
+    splash.markdown(splash_html(T["splash_update"] if _server()["warmed"] else T["splash_text"]),
+                    unsafe_allow_html=True)
     try:
         sommelier()
         _warmup_state(code_version())["ready"] = True
+        _server()["warmed"] = True
     except Exception:  # e.g. DB offline: still show the app, the error appears when asking
         pass
     splash.empty()
