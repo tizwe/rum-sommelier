@@ -183,13 +183,16 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
 }}
 [data-testid="stBottom"],
 [data-testid="stBottom"] > div {{
-    background: linear-gradient(to top, #1C2E30 74%, rgba(28, 46, 48, 0)) !important;
+    background: transparent !important;
     z-index: 5;
 }}
 [data-testid="stMainBlockContainer"],
 [data-testid="stBottomBlockContainer"] {{ max-width: 800px; }}
 [data-testid="stMainBlockContainer"] {{ padding-top: 2.1rem; padding-bottom: 3rem; }}
-[data-testid="stBottomBlockContainer"] {{ padding-bottom: 2.65rem !important; }}
+[data-testid="stBottomBlockContainer"] {{
+    background: linear-gradient(to top, #1C2E30 78%, rgba(28, 46, 48, 0)) !important;
+    padding-bottom: 2.65rem !important;
+}}
 
 /* Chat input styled in RumX pine-petrol & warm amber */
 [data-testid="stChatInput"] > div {{
