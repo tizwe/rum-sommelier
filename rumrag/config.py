@@ -42,6 +42,9 @@ LLM_MODEL = os.getenv("LLM_MODEL") or PROVIDERS.get(LLM_PROVIDER)
 # Optional: another model for the first step, which only turns the message into search
 # wishes (a short JSON), e.g. "gemini:gemini-3.5-flash-lite" (free) while Haiku writes the
 # answers. Empty: the answer's model does both.
+# How experienced a reviewer is, by how many rums they have rated on RumX: 28 members have
+# rated 1,000 or more (they write 45 % of the named reviews), 153 at least 200.
+EXPERT, BEGINNER = 1000, 200
 UNDERSTAND_LLM = (tuple(os.getenv("UNDERSTAND_LLM", "").split(":", 1))
                   if ":" in os.getenv("UNDERSTAND_LLM", "") else None)
 OLLAMA_CONTEXT = int(os.getenv("OLLAMA_CONTEXT", "16384"))  # tokens; our prompts are ~7k

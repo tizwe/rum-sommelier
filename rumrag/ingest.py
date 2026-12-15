@@ -63,6 +63,19 @@ MATERIALS = {"Molasses": "molasses", "Sugar cane juice": "cane juice",
              "Sugar beet": "sugar beet"}
 
 
+def split(reviews: list[dict]) -> dict:
+    """Average rating from experts and from beginners (see config.EXPERT) for one rum, with
+    how many reviews each, so experts' and beginners' favourites can be ranked."""
+    experts = [rv["rating"] for rv in reviews
+               if rv.get("rating") and (rv.get("author_reviews") or 0) >= config.EXPERT]
+    beginners = [rv["rating"] for rv in reviews
+                 if rv.get("rating") and 0 < (rv.get("author_reviews") or 0) < config.BEGINNER]
+    return {"experts": round(sum(experts) / len(experts), 2) if experts else 0,
+            "experts_n": len(experts),
+            "beginners": round(sum(beginners) / len(beginners), 2) if beginners else 0,
+            "beginners_n": len(beginners)}
+
+
 def numbers(r: dict) -> dict:
     """The metadata the sommelier filters and sorts by (none of it is embedded: embeddings
     cannot compare numbers). 0 / "" = unknown."""
@@ -81,12 +94,14 @@ def numbers(r: dict) -> dict:
             # on a rum base" (Stroh, Don Papa); 1 = yes, 0 = rum or unknown
             "spirit_drink": int(p.get("EU spirit-drinks classification")
                                 == "Spirit drink on a rum base"),
-            "spiced": int("Spiced rum" in style)}
+            "spiced": int("Spiced rum" in style),
+            **split(r.get("reviews") or [])}
 
 
-NUMBERS = ["abv", "age", "ratings", "material", "sugar", "spirit_drink", "spiced"]
+SPLIT = ["experts", "experts_n", "beginners", "beginners_n"]
+NUMBERS = ["abv", "age", "ratings", "material", "sugar", "spirit_drink", "spiced", *SPLIT]
 # the context heading puts these in words (see sommelier._context)
-HIDDEN_FROM_LLM = ["age", "ratings", "material", "sugar", "spirit_drink", "spiced"]
+HIDDEN_FROM_LLM = ["age", "ratings", "material", "sugar", "spirit_drink", "spiced", *SPLIT]
 
 
 def rum_documents(r: dict) -> list[Document]:
@@ -253,7 +268,7 @@ def ingest() -> None:
 
 def backfill() -> None:
     """Add the numbers (alcohol content, age, number of ratings, base material, sugar, spirit
-    drink, spiced; see numbers()) to an existing database, from data/rums.jsonl. They are
+    drink, spiced, experts' and beginners' averages; see numbers()) to an existing database, from data/rums.jsonl. They are
     not part of the embedded text, so the vectors stay valid and no new ingest (with hours
     of embedding) is needed. Running it again changes nothing."""
     from .setup import engine

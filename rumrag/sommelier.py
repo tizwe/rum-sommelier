@@ -15,6 +15,7 @@ import unicodedata
 from nltk.stem.snowball import SnowballStemmer
 import re
 from collections.abc import Callable
+from contextvars import ContextVar
 from datetime import date
 from dataclasses import dataclass, replace
 
@@ -27,8 +28,8 @@ from .awards import PLACES, WINNERS, Awards
 from .names import NameIndex, words
 from . import config
 from .setup import engine, load_index, make_llm
-from .wishes import (ANCHOR, LIMITS, MIN_RATINGS, STEP_UP, UNDERSTAND, Population, Wishes, format_history,
-                     looks_german, parse_wishes, rank)
+from .wishes import (ANCHOR, LIMITS, MIN_RATINGS, RUM_MIN_ABV, STEP_UP, Population, Wishes, format_history,
+                     looks_german, parse_wishes, rank, understand_prompt)
 
 log = logging.getLogger("rum-sommelier")
 
@@ -40,7 +41,7 @@ log = logging.getLogger("rum-sommelier")
 PROMPT = PromptTemplate(
     "You are a friendly, honest rum sommelier chatting with a rum lover: plain-spoken, "
     "never flattering or gushing.\n"
-    "Notes (each rum has a heading with its id and key facts, then its profile, with a "
+    "RumX data (each rum has a heading with its id and key facts, then its profile, with a "
     "summary that RumX wrote from all members' tasting notes, and maybe member reviews; "
     "forum threads have ids starting with F):\n"
     "---------------------\n{context_str}\n---------------------\n"
@@ -48,10 +49,10 @@ PROMPT = PromptTemplate(
     "Task: {task}\n\n"
     "Rules:\n"
     "- Everything about particular rums (taste, price, rating, what members think) comes "
-    "only from the notes. General knowledge about rum (production, styles, regions, terms, "
+    "only from the RumX data. General knowledge about rum (production, styles, regions, terms, "
     "serving) you may add from what you know, if you are sure of it.\n"
-    "- If you cannot answer something, say honestly that you don't know, without talking "
-    "about notes, a database, a search or what is missing.\n"
+    "- If you cannot answer something, say honestly that you don't know. \"Laut RumX\" "
+    "is fine; never talk about notes, a search, candidates or what is missing.\n"
     "- Cite with the id in square brackets as in its heading: a rum right after its name "
     "(\"Stroh 80 [RX1570]\"), a forum thread at the end of the sentence that uses it "
     "([F45]).\n"
@@ -81,10 +82,10 @@ REVIEWS = (" Back up what you say about taste with the member reviews, treat the
 # {n}: how many rums ("at most 3 rums"); {wishes}: what the user wants, in words
 # (Wishes.describe)
 TASKS = {
-    "recommend": "Recommend {n} from the notes (ids starting with RX), not rums "
+    "recommend": "Recommend {n} from the RumX data (ids starting with RX), not rums "
                  "that only forum posts mention. Shape the answer around what they asked, not "
                  "the same pattern for every rum: say what makes each one fit, lead with the "
-                 "best fit, contrast them where that helps. If a forum thread in the notes "
+                 "best fit, contrast them where that helps. If a forum thread in the RumX data "
                  "speaks directly to the request (where to start, what to buy, advice for "
                  "whisky drinkers), build the answer on what its members advise, cite it, and "
                  "let the rums illustrate it. "
@@ -95,14 +96,27 @@ TASKS = {
                  "one short sentence what they like and want to spend." + REVIEWS
                  + "\nWhat they want, from the whole conversation:\n{wishes}",
     "about": "The user asks about particular rums. Talk about exactly those. If one of them is "
-             "not among the notes, say that you don't know it. Suggest other rums only if the "
+             "not in the RumX data, say that you don't know it. Suggest other rums only if the "
              "user asks for alternatives." + REVIEWS,
     "question": "The user asks a general question about rum. Answer it. If a forum thread in "
-                "the notes discusses it, answer from what its members say and cite the thread. "
+                "the RumX data discusses it, answer from what its members say and cite the thread. "
                 "Name a rum from the "
-                "notes only as an example where it really helps, in a sentence, and don't "
+                "RumX data only as an example where it really helps, in a sentence, and don't "
                 "turn the answer into a list of recommendations or a review of that rum.",
 }
+
+# A message that cannot be understood ("zu teuer" as the first message) gets a question
+# back instead of a guess: rums for a misread request help nobody.
+UNCLEAR = PromptTemplate(
+    "You are a friendly rum sommelier in a chat. The new message cannot be understood as it "
+    "stands: it refers to something that is not in the conversation, or could mean many "
+    "things.\n"
+    "Conversation so far:\n{history}\n"
+    "New message: {question}\n\n"
+    "In one or two short sentences, in {language} (in German with \"du\"), without a "
+    "greeting and without naming bottles, say how you read it, if at all, and ask what they "
+    "mean (which rum, what taste, what budget).\nAnswer: "
+)
 
 # A message that is not about rum gets no search at all: there is nothing to find for it.
 OFF_TOPIC = PromptTemplate(
@@ -350,25 +364,24 @@ class Source:
         return f"{self.age:g} {'Jahr' if self.age == 1 else 'Jahre'}".replace(".", ",")
 
 
-# How many rums a reviewer has rated, as the notes say it: only "experienced" (EXPERIENCED
-# or more) or "newer" (fewer than NOVICE), nothing in between. The exact number ("a member
-# with 1723 ratings") tells a reader nothing, and models like to quote it. RumX reviewers
-# are seasoned: half the reviews come from members who have rated 564 rums or more.
-EXPERIENCED, NOVICE = 1000, 200
+# How many rums a reviewer has rated, as the notes say it: "expert" (EXPERT or more),
+# "beginner" (fewer than BEGINNER) or "advanced". The exact number ("a member with 1723
+# ratings") tells a reader nothing, and models like to quote it. RumX reviewers are
+# seasoned: half the reviews come from members who have rated 564 rums or more.
+EXPERT, BEGINNER = config.EXPERT, config.BEGINNER
+_RATED = re.compile(r"reviewer has rated (\d+) rums")
 
 
 def _level(n: int) -> str:
-    return "experienced" if n >= EXPERIENCED else "newer" if n < NOVICE else ""
+    return "expert" if n >= EXPERT else "beginner" if n < BEGINNER else "advanced"
 
 
 def _review_level(m: re.Match) -> str:  # "(8.0/10, reviewer has rated 1723 rums, ..."
-    level = _level(int(m.group(1)))
-    return f", {level} reviewer" if level else ""
+    return f", {_level(int(m.group(1)))} reviewer"
 
 
 def _post_level(m: re.Match) -> str:  # "#3 A member (has rated 334 rums): ..."
-    level = _level(int(m.group(1)))
-    return f" ({level} member)" if level else ""
+    return f" ({_level(int(m.group(1)))} member)"
 
 
 # Who wrote a review or post is left out: the answer should speak of "a member" or "an
@@ -387,27 +400,11 @@ def _anonymous(text: str) -> str:
     return text
 
 
-# Do experienced and less experienced reviewers judge a rum differently? Only a clear gap
-# says something (on the real data 113 rums: Don Papa Baroko 3.7 from members with over
-# 1,000 ratings, 7.5 from those with fewer than 200), so it needs SPLIT_MIN reviews on
-# each side and SPLIT_GAP points between their averages.
+# Do experts and beginners judge a rum differently? Only a clear gap says something (Don
+# Papa Baroko: 3.7 from experts, 7.5 from beginners), so it needs SPLIT_MIN reviews on each
+# side and, for the notes, SPLIT_GAP points between their averages. The averages are
+# metadata (ingest.split).
 SPLIT_MIN, SPLIT_GAP = 3, 1.0
-_REVIEW_HEAD = re.compile(r"(Review by @[\w.-]+|Anonymous review) \((\d+(?:\.\d+)?)/10, "
-                          r"reviewer has rated (\d+) rums")
-
-
-def reviewer_split(texts: list[str]) -> tuple[float, float] | None:
-    """(average of experienced reviewers, average of less experienced ones) from a rum's
-    review texts, if they differ clearly. A long review is split into several chunks, each
-    starting with the same head, so a review counts once."""
-    reviews = {(who, float(rating), int(n)) for text in texts
-               for who, rating, n in _REVIEW_HEAD.findall(text)}
-    high = [rating for _, rating, n in reviews if n >= EXPERIENCED]
-    low = [rating for _, rating, n in reviews if n < NOVICE]
-    if len(high) < SPLIT_MIN or len(low) < SPLIT_MIN:
-        return None
-    high_avg, low_avg = sum(high) / len(high), sum(low) / len(low)
-    return (high_avg, low_avg) if abs(high_avg - low_avg) >= SPLIT_GAP else None
 
 
 # "More like this": the fields of a rum profile that describe its character, not its name
@@ -454,16 +451,13 @@ def _shared(anchor: dict[str, str], anchor_meta: dict, other: dict[str, str],
 
 def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
              population: Population | None = None,
-             similar: dict[str, str] | None = None,
-             splits: dict[str, tuple[float, float]] | None = None) -> str:
+             similar: dict[str, str] | None = None) -> str:
     """The notes for the LLM, grouped by rum: one heading with id and key facts in words
     ("no current offer" rather than price_eur 0), then its profile, then its reviews. Raw
     metadata in front of every chunk costs tokens and needs rules to explain it, and a model
     comparing two rums mixes up chunks that are not grouped. compare: rums the user named
     only as a comparison ("sweet like A"); their heading says so. similar: rums suggested
-    because they resemble the best match, with what they share; their heading says so too.
-    splits: rums that experienced and less experienced reviewers judge differently
-    (see reviewer_split)."""
+    because they resemble the best match, with what they share; their heading says so too."""
     groups: dict[str, dict] = {}
     for n in nodes:
         m = n.node.metadata
@@ -510,10 +504,12 @@ def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
                            for line in text.splitlines() if line.startswith("Awards: ")), None)
             if awards:
                 facts.append(f"awards: {awards}")
-            if splits and ref in splits:
-                high, low = splits[ref]
-                facts.append(f"experienced and newer members disagree: experienced "
-                             f"reviewers give it {high:.1f}/10 on average, newer ones "
+            n_high, n_low = m.get("experts_n") or 0, m.get("beginners_n") or 0
+            high, low = m.get("experts") or 0, m.get("beginners") or 0
+            if min(n_high, n_low) >= SPLIT_MIN and abs(high - low) >= SPLIT_GAP:
+                facts.append(f"experts and beginners disagree: experts (over {EXPERT:,} "
+                             f"ratings on RumX, {n_high} reviews) give it {high:.1f}/10 on "
+                             f"average, beginners (under {BEGINNER} ratings, {n_low} reviews) "
                              f"{low:.1f}/10")
             lines = [f"### [{ref}] {m['name']} ({m.get('country') or 'unknown origin'}): "
                      + ", ".join(facts)
@@ -560,6 +556,18 @@ RUMX_LANGUAGES = {"German": "de"}
 def _localized(url: str, language: str) -> str:
     code = RUMX_LANGUAGES.get(language)
     return url.replace("://rumx.com/en/", f"://rumx.com/{code}/", 1) if code else url
+
+
+# Safety nets: code that corrects how the model read the message or wrote the answer. Each
+# one that fires is noted in this list when a caller set one (the probe does, per question):
+# a net that never fires with a model is a candidate for removal.
+FIRED: ContextVar[list[str] | None] = ContextVar("fired", default=None)
+
+
+def _fired(name: str) -> None:
+    fired = FIRED.get()
+    if fired is not None:
+        fired.append(name)
 
 
 class AnswerCutShort(RuntimeError):
@@ -638,8 +646,10 @@ class Sommelier:
         Errors (model down, wrong key) are not caught: the answer would need the same model,
         so it is better to stop right away."""
         before = json.dumps(previous, ensure_ascii=False) if previous else "none"
+        last_intent = (previous or {}).get("intent")  # previous may be dropped below
+        prompt = understand_prompt()
         for attempt in (1, 2):
-            raw = llm.predict(UNDERSTAND, history=format_history(history), previous=before,
+            raw = llm.predict(prompt, history=format_history(history), previous=before,
                               question=question)
             wishes = parse_wishes(raw, fallback_query=question)
             if wishes.understood:
@@ -647,8 +657,22 @@ class Sommelier:
             # Without the JSON every wish is lost ("unter 50 €"); a second try usually
             # works. The reply goes to the log so the cause can be found.
             log.warning("UNDERSTAND reply %d was no JSON: %r", attempt, raw[:500])
+            _fired("json_retry")
+        if previous and wishes.new_request:
+            # A new request after an earlier one ("minzig wie der T.D.L, aber zu teuer" after
+            # Don Papa): with the earlier wishes in view the model kept Don Papa and its query,
+            # even when it saw the request was new. Read once more without them.
+            _fired("new_request_reread")
+            again = parse_wishes(llm.predict(prompt, history=format_history(history),
+                                             previous="none", question=question),
+                                 fallback_query=question)
+            if again.understood:
+                if again.carry() != wishes.carry():  # the reread mattered
+                    _fired("new_request_reread_changed")
+                wishes, previous = again, None
         if wishes.language != "German" and looks_german(question):
             wishes.language = "German"
+            _fired("language_from_question")
         elif len(re.findall(r"\w+", question)) < 3:
             # "Rum?", "Und?": too short to tell. The conversation goes on in the language
             # of the last message that showed one, else in German, like the app.
@@ -661,6 +685,7 @@ class Sommelier:
                                + [question]))
         if wishes.dislike and _plain(wishes.dislike) not in said:
             log.info("dislike %r is not in the user's words, ignored", wishes.dislike)
+            _fired("dislike_not_quoted")
             wishes.dislike = ""
         # The part of the question no field can express: logged (Streamlit Cloud's "Manage app"
         # logs) to see which questions real users ask that only a tool-using agent could
@@ -670,6 +695,7 @@ class Sommelier:
                 log.warning("unhandled: %r | question: %r", wishes.unhandled, question[:300])
             else:
                 wishes.unhandled = ""
+                _fired("unhandled_not_quoted")
         # A comparison rum carried over from the last request ("Alternativen?" after Don Papa)
         # stays only while the new message names none of its own. Otherwise "minzig wie der
         # T.D.L Planteray Trinidad, aber zu teuer" after Don Papa kept Don Papa: its price set
@@ -677,6 +703,7 @@ class Sommelier:
         asked = set(words(question))
         named_now = [name for name in wishes.reference if _named_in(name, asked)]
         if named_now and named_now != wishes.reference:
+            _fired("reference_dropped")
             log.info("reference %r from earlier dropped", [
                 name for name in wishes.reference if name not in named_now])
             wishes.reference = named_now
@@ -689,15 +716,25 @@ class Sommelier:
                     getattr(wishes, key) and getattr(wishes, key) != (previous or {}).get(key)
                     for key in keys[:2]):
                 del wishes.steps[what]
+                _fired("step_replaced_by_number")
         # "zu teuer", "etwas mehr", "noch stärker": relative to the rums suggested last, or
         # to the rum this message compares with ("wie Zacapa 23, aber günstiger")
-        last = next((text for role, text in reversed(history or [])
-                     if role == "assistant" and re.search(r"\bRX\d+\b", text)), "")
+        answers = [text for role, text in reversed(history or []) if role == "assistant"]
+        if answers and last_intent == "question":
+            # the example rums of a general answer ("Was ist Dosage?") are no suggestions:
+            # "Zurück zu den Rumkugeln: was Stärkeres?" means stronger than the rum ball rums
+            answers = answers[1:]
+        last = next((text for text in answers if re.search(r"\bRX\d+\b", text)), "")
         last_refs = [ref for ref in dict.fromkeys(re.findall(r"\bRX\d+\b", last))
                      if ref in self.population.facts]
         compared = [refs[0] for refs in (self.names.find(name, 1) for name in wishes.reference)
                     if refs and refs[0] in self.population.facts]
         new_reference = wishes.reference != (previous or {}).get("reference", [])
+        if wishes.steps and not last_refs and not (compared and new_reference):
+            # "zu teuer" with nothing suggested before: cheaper than what?
+            if wishes.intent != "unclear":
+                _fired("unclear_nothing_earlier")
+            wishes.intent = "unclear"
         wishes.follow([self.population.facts[ref] for ref in
                        (compared if compared and new_reference else last_refs)])
         # No word about price: an alternative ("stattdessen", "so etwas wie Zacapa 23") stays
@@ -768,8 +805,12 @@ class Sommelier:
         wishes = self.last_wishes = self._understand(question, history, understand_llm or llm,
                                                      previous)
         # "guyana" -> "Guyana"; a name RumX does not use ("Caribbean") is dropped
+        if any(c.lower() not in self.countries for c in wishes.countries + wishes.not_countries):
+            _fired("country_unknown")
         wishes.countries = [self.countries[c.lower()] for c in wishes.countries
                             if c.lower() in self.countries]
+        wishes.not_countries = [self.countries[c.lower()] for c in wishes.not_countries
+                                if c.lower() in self.countries]
         include_sold_out = include_sold_out or wishes.sold_out  # "rare", "no longer made"
         self.last_step_up, self.last_context, self.last_similar = None, [], {}
         language = wishes.language or "the same language as the request"
@@ -777,17 +818,23 @@ class Sommelier:
             n_rums = wishes.count  # "a flight of four"
         if wishes.superlative and wishes.intent in ("about", "question") and not wishes.names:
             wishes.intent = "recommend"  # "Was ist der stärkste Rum?" asks for rums
+            _fired("intent_to_recommend")
         if wishes.award and wishes.intent in ("about", "question") and not wishes.names:
             # "Wer hat bei den Awards bis 30 € gewonnen?" asks for rums from the award list
             wishes.intent = "recommend"
+            _fired("intent_to_recommend")
         year = re.search(r"\b20\d\d\b", question)
         if wishes.award and year and not re.search(r"\b20\d\d\b", wishes.award):
             # "die Top 3 bei den RumX Awards 2025": the year counts even if the model drops it
             wishes.award = f"{wishes.award} {year.group()}"
+            _fired("award_year_added")
         if wishes.award and wishes.max_price and not self.awards.names_category(wishes.award):
             # "Was hat bei den RumX Awards unter 50 € gewonnen?" understood as "RumX Awards"
             # plus a budget: the price is the category "Best Rum up to €50"
-            wishes.award = self.awards.category_for(wishes.max_price) or wishes.award
+            category = self.awards.category_for(wishes.max_price)
+            if category and category != wishes.award:
+                wishes.award = category
+                _fired("award_budget_to_category")
         if wishes.award and wishes.award != "any":
             wishes.award_missing = self.awards.missing(wishes.award)
         if wishes.award and wishes.max_price and wishes.max_price == self.awards.price_limit(
@@ -798,6 +845,9 @@ class Sommelier:
         if understood is not None:
             understood.clear()
             understood.update(wishes.carry())
+        if wishes.intent == "unclear":
+            return llm.predict(UNCLEAR, history=format_history(history), question=question,
+                               language=language), []
         if wishes.intent == "off_topic":
             return llm.predict(OFF_TOPIC, history=format_history(history), question=question,
                                language=language), []
@@ -824,6 +874,9 @@ class Sommelier:
             rum_filters.append(MetadataFilter(key="price_eur", value=0, operator=FilterOperator.GT))
         if min_rating:
             rum_filters.append(MetadataFilter(key="rating", value=min_rating, operator=FilterOperator.GTE))
+        if wishes.not_countries:  # "kein Jamaika": ruled out, not just ranked lower
+            rum_filters.append(MetadataFilter(key="country", value=wishes.not_countries,
+                                              operator=FilterOperator.NIN))
 
         # Rums the message refers to ("the second one") are taken directly; ids the model
         # did not get from the conversation are ignored, so it cannot invent any. Rums asked
@@ -872,7 +925,21 @@ class Sommelier:
                 continue
             # the optional tip needs less; so do long lists, or the notes would double in size
             k = 1 if ref == step_up or len(picked) > 4 else reviews_per_rum
-            nodes += self._search(query, [_eq("ref", ref), _eq("part", "reviews")], k)
+            reviews = [_eq("ref", ref), _eq("part", "reviews")]
+            if wishes.superlative and wishes.superlative["by"] == "experts":
+                # The answer is about the gap, so it needs a review from each side; the two
+                # that fit the query best can both come from the middle.
+                found = self._search(query, reviews, 10)
+                levels = [{_level(int(n)) for n in _RATED.findall(f.node.get_content())}
+                          for f in found]
+                sides = {}
+                for side in ("expert", "beginner"):
+                    best = next((f for f, have in zip(found, levels) if side in have), None)
+                    if best:
+                        sides[best.node.node_id] = best
+                nodes += sides.values()
+            else:
+                nodes += self._search(query, reviews, k)
         # Forum threads (filters only apply to rums). Hybrid mode returns up to forum_k
         # chunks from each search, so 1 means at most two.
         if wishes.forum:  # "what does the forum recommend?": the threads are the answer
@@ -906,10 +973,7 @@ class Sommelier:
         step("answer")
         similar = {ref: note for ref, note in similar.items() if ref in picked}
         self.last_similar = similar
-        splits = self._reviewer_splits({n.node.metadata["ref"] for n in nodes
-                                        if n.node.metadata["kind"] == "rum"})
-        fields = dict(context_str=_context(nodes, frozenset(compare), self.population, similar,
-                                           splits),
+        fields = dict(context_str=_context(nodes, frozenset(compare), self.population, similar),
                       history=format_history(history),
                       task=TASKS[wishes.intent].format(
                           # "4 Rums": "at most 4" let the model stop at two
@@ -919,7 +983,12 @@ class Sommelier:
                           wishes=wishes.describe(step_up, [
                               (ref, self.population.price_of[ref])
                               for ref in picked + ([step_up] if step_up else [])
-                              if ref in self.population.price_of])),
+                              if ref in self.population.price_of]))
+                      # "Wie viele Rums aus Guyana?": no field can express it (see
+                      # _understand), so the answer says so instead of skipping it
+                      + (f'\nThey also ask "{wishes.unhandled}", which the RumX data cannot '
+                         "answer: say so in one short sentence, then answer the rest."
+                         if wishes.unhandled else ""),
                       language=language,
                       today=date.today().strftime("%d %B %Y"),
                       # a general question needs less room, six rums need more; enough
@@ -932,16 +1001,22 @@ class Sommelier:
             # in English despite "Answer in German". Asked again with the reason spelled
             # out, they keep to German.
             log.warning("German question answered in another language, asking again")
+            _fired("answer_language_retry")
             answer = _complete(llm, PROMPT, **{**fields, "language": (
-                "German (the notes are in English, but the whole answer must be German)")})
+                "German (the RumX data is in English, but the whole answer must be German)")})
         elif foreign_letters(answer) and not foreign_letters(question):
             # Small models sometimes slip into another script mid-word ("Kসহfeenoten").
             # The answer can't be repaired, so it is written once more.
             log.warning("answer contains letters of another script, asking again")
+            _fired("foreign_letters_retry")
             answer = _complete(llm, PROMPT, **fields)
-        answer = fix_citations(answer, {n.node.metadata["ref"] for n in nodes})
-        answer = place_citations(answer, {n.node.metadata["ref"]: n.node.metadata["name"]
-                                          for n in nodes if n.node.metadata["kind"] == "rum"})
+        fixed = fix_citations(answer, {n.node.metadata["ref"] for n in nodes})
+        if fixed != answer:
+            _fired("citations_fixed")
+        answer = place_citations(fixed, {n.node.metadata["ref"]: n.node.metadata["name"]
+                                         for n in nodes if n.node.metadata["kind"] == "rum"})
+        if answer != fixed:
+            _fired("citations_placed")
         cited = set(re.findall(r"\b(?:RX|F)\d+\b", answer))
         seen, sources = set(), []
         for n in nodes:
@@ -965,17 +1040,33 @@ class Sommelier:
         return " ".join(w for w in re.findall(r"\w+", query)
                         if _STEM.stem(w.lower()) not in self.common)
 
-    def _superlative(self, wishes: Wishes, avoid: set[str]) -> list[str]:
+    def _superlative(self, wishes: Wishes, avoid: set[str],
+                     only: set[str] | None = None) -> list[str]:
         """The PLACES rums at the top (or bottom) of all rums by rating, alcohol, age or price
         that meet the stated conditions, best first. Sold-out rums count too ("der stärkste
-        Rum, den es gibt"), except for price, which only rums on offer have."""
+        Rum, den es gibt"), unless they only want rums they can buy; price only rums on offer
+        have."""
         from sqlalchemy import text
         by, way = wishes.superlative["by"], wishes.superlative["way"]
-        key = {"rating": "rating", "alcohol": "abv", "age": "age", "price": "price_eur"}[by]
         m = lambda k: f"coalesce((metadata_->>'{k}')::float, 0)"  # noqa: E731
-        where = ["metadata_->>'kind' = 'rum'", "metadata_->>'part' = 'profile'",
-                 f"{m(key)} > 0"]
+        where = ["metadata_->>'kind' = 'rum'", "metadata_->>'part' = 'profile'"]
+        if by == "experts":
+            # how much more experts like it than beginners, shrunk when few reviews stand
+            # behind it: 3 against 3 counts half, 20 against 20 nearly in full
+            n = f"least({m('experts_n')}, {m('beginners_n')})"
+            metric = f"({m('experts')} - {m('beginners')}) * {n} / ({n} + {SPLIT_MIN})"
+            where.append(f"{n} >= {SPLIT_MIN}")
+        else:
+            metric = m({"rating": "rating", "alcohol": "abv", "age": "age",
+                        "price": "price_eur"}[by])
+            where.append(f"{metric} > 0")
         params: dict = {}
+        if wishes.buyable:
+            where.append(f"{m('price_eur')} > 0")
+        if by == "alcohol" and way == "min":
+            # "der schwächste Rum": below 37.5 % or as a spirit drink it is no rum by EU law,
+            # and liqueurs (11 % falernum) would top the list
+            where.append(f"{m('abv')} >= {RUM_MIN_ABV} AND {m('spirit_drink')} = 0")
         if by == "rating":
             where.append(f"{m('ratings')} >= :min_ratings")
             params["min_ratings"] = MIN_RATINGS
@@ -999,6 +1090,12 @@ class Sommelier:
             where.append("metadata_->>'sugar' = 'unsweetened'")
         if wishes.real_rum:
             where.append(f"{m('spirit_drink')} = 0 AND {m('spiced')} = 0")
+        if wishes.not_countries:
+            where.append("NOT (metadata_->>'country' = ANY(:not_countries))")
+            params["not_countries"] = wishes.not_countries
+        if only:
+            where.append("metadata_->>'ref' = ANY(:only)")
+            params["only"] = sorted(only)
         if avoid:
             where.append("NOT (metadata_->>'ref' = ANY(:avoid))")
             params["avoid"] = sorted(avoid)
@@ -1006,26 +1103,9 @@ class Sommelier:
         with self.index.vector_store._engine.connect() as conn:
             rows = conn.execute(text(
                 f"SELECT metadata_->>'ref' FROM data_{config.TABLE} WHERE {' AND '.join(where)} "
-                f"ORDER BY {m(key)} {order}, {m('ratings')} DESC LIMIT :n"),
+                f"ORDER BY {metric} {order}, {m('ratings')} DESC LIMIT :n"),
                 {**params, "n": PLACES * 3}).all()
         return list(dict.fromkeys(ref for ref, in rows))[:PLACES]
-
-    def _reviewer_splits(self, refs: set[str]) -> dict[str, tuple[float, float]]:
-        """reviewer_split for the rums in the notes, from ALL their reviews (the notes hold
-        only the two that fit the question best). One query on the ref index, ~1 ms."""
-        from sqlalchemy import text
-        if not refs:
-            return {}
-        with self.index.vector_store._engine.connect() as conn:
-            rows = conn.execute(text(
-                f"SELECT metadata_->>'ref', text FROM data_{config.TABLE} "
-                "WHERE metadata_->>'ref' = ANY(:refs) AND metadata_->>'part' = 'reviews'"),
-                {"refs": sorted(refs)}).all()
-        texts: dict[str, list[str]] = {}
-        for ref, review in rows:
-            texts.setdefault(ref, []).append(review)
-        splits = {ref: reviewer_split(t) for ref, t in texts.items()}
-        return {ref: split for ref, split in splits.items() if split}
 
     @staticmethod
     def _common() -> frozenset[str]:
@@ -1089,8 +1169,14 @@ class Sommelier:
             # search can find (it sees only its ~20 best matches). Treated like an award list.
             order = self._superlative(wishes, avoid)
             places, ranked = {ref: i + 1 for i, ref in enumerate(order)}, bool(order)
+        elif wishes.superlative:
+            # "Welcher Award-Gewinner ist am stärksten?": the award list, ranked by that
+            order = self._superlative(wishes, avoid, only=set(places))
+            if order:
+                places, ranked, tally = {ref: i + 1 for i, ref in enumerate(order)}, True, {}
         if places:
-            if ranked and not (wishes.max_price or wishes.min_price or wishes.price):
+            if ranked and not (wishes.max_price or wishes.min_price or wishes.price
+                               or wishes.buyable):
                 # "Who won?" means the winners, also those sold out by now
                 rum_filters = [f for f in rum_filters
                                if not (f.key == "price_eur" and f.operator == FilterOperator.GT)]
@@ -1149,6 +1235,7 @@ class Sommelier:
         # "cheap", "strong", "badly rated" without a number: also look among the cheapest /
         # strongest / worst rated rums of all, so a search for strong rums is not left with
         # expensive bottlings only
+        hard = list(extra)  # limits they named or a step set
         cheap = (None if wishes.max_price or wishes.min_price
                  else self.population.price_range(wishes.price))
         strong = (None if wishes.min_abv or wishes.max_abv
@@ -1161,8 +1248,17 @@ class Sommelier:
                 if bounds[1] != float("inf"):  # "expensive" has no upper end (SQL knows no inf)
                     extra.append(MetadataFilter(key=key, value=bounds[1],
                                                 operator=FilterOperator.LTE))
-        if extra:
-            more, more_meta = self._candidates(query, rum_filters + extra, k)
+        # Named limits together with a vague range can leave nothing ("cheap" and at least
+        # 85 % for rum balls): then the named limits alone still bring rums that meet them.
+        searches = [extra, hard] if hard and len(hard) < len(extra) else [extra] * bool(extra)
+        low, high = wishes.aim_abv  # "stärker": also look for a clear step up (see STEP)
+        if low or high:
+            searches.append(hard + ([MetadataFilter(key="abv", value=low, operator=FilterOperator.GTE)]
+                                    if low else
+                                    [MetadataFilter(key="abv", value=0, operator=FilterOperator.GT),
+                                     MetadataFilter(key="abv", value=high, operator=FilterOperator.LTE)]))
+        for filters in searches:
+            more, more_meta = self._candidates(query, rum_filters + filters, k)
             for ref, score in more.items():
                 relevance[ref] = max(relevance.get(ref, 0.0), score)
             meta.update(more_meta)

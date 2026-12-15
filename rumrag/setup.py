@@ -37,6 +37,9 @@ def _local_model(name: str) -> str:
         return name
 
 
+THINKING = ("minimal", "low", "medium", "high")
+
+
 def make_llm(provider: str | None = None, model: str | None = None, api_key: str | None = None):
     """The LLM that writes the answer. Without arguments it uses the configured provider;
     the web app passes a provider and key chosen in the sidebar. Only the chosen provider's
@@ -47,6 +50,11 @@ def make_llm(provider: str | None = None, model: str | None = None, api_key: str
     model = model or (config.LLM_MODEL if provider == config.LLM_PROVIDER else None) \
         or config.PROVIDERS[provider]
     api_key = api_key or None
+    # "gemini-4-hydrogen@low": the model thinks at most this much. Without it the model's own
+    # default applies (Hydrogen: high). An API setting, so the model cannot think more.
+    model, _, thinking = model.partition("@")
+    if thinking and (provider != "gemini" or thinking.lower() not in THINKING):
+        raise ValueError(f"thinking level {thinking!r}: only for gemini, one of {THINKING}")
     # Cloud libraries retry failed requests on their own (3 to 10 times, with growing pauses),
     # and wait for an answer as long as it takes. When a model is overloaded the user then
     # watches a spinner for minutes. One retry and a time limit instead: the app tells the
@@ -79,8 +87,13 @@ def make_llm(provider: str | None = None, model: str | None = None, api_key: str
     # Gemini's thinking counts against max_tokens: with 2000, a model that thought long ran
     # out before the answer ("Response was terminated early: MAX_TOKENS"). It is only a
     # ceiling: billed are the tokens really used.
+    generation = None
+    if thinking:  # a given config replaces max_tokens, so the ceiling goes in here too
+        generation = types.GenerateContentConfig(
+            max_output_tokens=8192,
+            thinking_config=types.ThinkingConfig(thinking_level=thinking.upper()))
     return GoogleGenAI(model=model, api_key=api_key, max_tokens=8192, context_window=128_000,
-                       max_retries=retries + 1, http_options=http)
+                       max_retries=retries + 1, http_options=http, generation_config=generation)
 
 
 BUSY = ("503", "504", "502", "unavailable", "overloaded", "deadline_exceeded", "529", "429",

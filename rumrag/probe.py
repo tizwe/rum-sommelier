@@ -9,13 +9,15 @@ The file is meant for reading through, to find weak spots in the prompt and the 
 Results go to data/probe/ (git-ignored, because they quote reviews).
 """
 import ast
+import os
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
 from . import config
 from .setup import is_busy, make_llm
-from .sommelier import Sommelier
+from .sommelier import FIRED, Sommelier
 
 # (question, what a good answer does). A list of questions is a conversation: they are asked
 # one after the other, each with the earlier ones and their answers as history.
@@ -111,13 +113,24 @@ def _retry(call):
 
 def _ask(sommelier: Sommelier, question: str, history: list, llm, wishes: dict,
          understand_llm=None):
-    """wishes: those behind the last answer; replaced by this message's (like the app does)."""
+    """wishes: those behind the last answer; replaced by this message's (like the app does).
+    Returns the reply and the safety nets that fired (see sommelier.FIRED)."""
     understood: dict = {}
-    reply = _retry(lambda: sommelier.ask(question, history=history, llm=llm, previous=wishes,
-                                         understood=understood, understand_llm=understand_llm))
+    fired: list[str] = []
+
+    def attempt():
+        fired.clear()  # a busy model's failed try doesn't count
+        return sommelier.ask(question, history=history, llm=llm, previous=wishes,
+                             understood=understood, understand_llm=understand_llm)
+
+    token = FIRED.set(fired)
+    try:
+        reply = _retry(attempt)
+    finally:
+        FIRED.reset(token)
     wishes.clear()
     wishes.update(understood)
-    return reply
+    return reply, fired
 
 
 def _ask_bare(question: str, history: list, llm) -> str:
@@ -145,10 +158,13 @@ def load_questions(path: str) -> list:
 
 def probe(provider: str | None = None, model: str | None = None, only: list[int] | None = None,
           pause: float | None = None, questions_file: str | None = None,
-          understand: str | None = None, bare: bool = False) -> Path:
+          understand: str | None = None, bare: bool = False, lean: bool = False) -> Path:
     """understand: "provider:model" for the first step (message -> wishes), "same" for the
     answer's model; default UNDERSTAND_LLM from .env, like the app.
-    bare: ask the model alone (see _ask_bare); needs no database."""
+    bare: ask the model alone (see _ask_bare); needs no database.
+    lean: the first step without the rules added for a small model (see wishes.PATCHES)."""
+    if lean:
+        os.environ["UNDERSTAND_PROMPT"] = "lean"
     cases = load_questions(questions_file) if questions_file else QUESTIONS
     provider = provider or config.LLM_PROVIDER
     llm = make_llm(provider, model)
@@ -160,11 +176,13 @@ def probe(provider: str | None = None, model: str | None = None, only: list[int]
         model_name += f" · Verstehen: {getattr(understand_llm, 'model', pair[1])}"
     if bare:
         model_name += " · ohne RAG (kein Systemprompt, keine Datenbank)"
+    if lean:
+        model_name += " · schlanker Verstehen-Prompt"
     # free cloud tiers allow only a few requests per minute; every question needs two
     pause = pause if pause is not None else (0 if provider == "ollama" else 10)
     sommelier = None if bare else Sommelier()
 
-    name = ("-ohne-rag" if bare else "") + (f"-{Path(questions_file).stem}" if questions_file
+    name = ("-ohne-rag" if bare else "") + ("-lean" if lean else "") + (f"-{Path(questions_file).stem}" if questions_file
                                             else "")
     out = Path("data/probe") / f"probe-{datetime.now():%Y%m%d-%H%M}-{provider}{name}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -172,6 +190,7 @@ def probe(provider: str | None = None, model: str | None = None, only: list[int]
     with out.open("w") as f:
         f.write(f"# Probe {datetime.now():%Y-%m-%d %H:%M}, {provider} / {model_name}\n\n")
         asked = 0
+        nets: Counter = Counter()
         for i, questions, check in picked:
             questions = [questions] if isinstance(questions, str) else questions
             f.write(f"## {i}. {' → '.join(questions)}\n\n*Prüfen:* {check}\n\n")
@@ -189,8 +208,9 @@ def probe(provider: str | None = None, model: str | None = None, only: list[int]
                     if bare:
                         answer = _ask_bare(question, history, llm)
                     else:
-                        answer, sources = _ask(sommelier, question, history, llm, wishes,
-                                               understand_llm)
+                        (answer, sources), fired = _ask(sommelier, question, history, llm,
+                                                        wishes, understand_llm)
+                        nets.update(fired)
                 except Exception as e:  # keep going, the error itself is a finding
                     f.write(f"**Fehler:** {e}\n\n")
                     f.flush()
@@ -208,7 +228,8 @@ def probe(provider: str | None = None, model: str | None = None, only: list[int]
                         f"*Suchanfrage:* {w.query}"
                         f"{f' · *Zweck:* {w.use}' if w.use else ''}"
                         f" ({time.time() - start:.0f} s)  \n"
-                        f"*Wünsche:* {w.describe(sommelier.last_step_up)}\n\n"
+                        f"*Wünsche:* {w.describe(sommelier.last_step_up)}  \n"
+                        f"*Sicherungsnetze:* {', '.join(fired) or 'keins'}\n\n"
                         + "".join(f"*Mehr wie dieser:* `{ref}` ähnlich zu {note}  \n"
                                   for ref, note in getattr(sommelier, "last_similar",
                                                            {}).items())
@@ -217,5 +238,10 @@ def probe(provider: str | None = None, model: str | None = None, only: list[int]
                         f"<details><summary>Kontext</summary>\n\n{_context(sommelier)}\n\n"
                         f"</details>\n\n")
                 f.flush()
+        if not bare:
+            f.write(f"## Sicherungsnetze über alle {asked} Fragen\n\n"
+                    + ("| Netz | ausgelöst |\n|---|---|\n"
+                       + "".join(f"| {net} | {n} |\n" for net, n in nets.most_common())
+                       if nets else "Keins hat eingegriffen.\n"))
     print(f"written to {out}")
     return out

@@ -41,6 +41,8 @@ def main() -> None:
     p.add_argument("--questions", help="file with your own QUESTIONS list (same format)")
     p.add_argument("--understand", help="model for the first step, e.g. "
                    "gemini:gemini-3.5-flash-lite, or 'same' (default: UNDERSTAND_LLM from .env)")
+    p.add_argument("--lean", action="store_true", help="first step without the rules added "
+                   "for a small model (wishes.PATCHES), to test a stronger one")
     p.add_argument("--bare", action="store_true", help="ask the model alone, without database "
                    "and prompt, to compare the same model with and without RAG")
     args = ap.parse_args()
@@ -64,7 +66,7 @@ def main() -> None:
         from .probe import probe
         only = [int(n) for n in args.only.split(",")] if args.only else None
         probe(args.provider, args.model, only, args.pause, args.questions, args.understand,
-              args.bare)
+              args.bare, args.lean)
     else:
         from .sommelier import Sommelier
         sommelier = Sommelier()
