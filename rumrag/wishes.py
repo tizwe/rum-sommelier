@@ -37,7 +37,7 @@ UNDERSTAND = PromptTemplate(
     '"reference": [], "dislike": "", "rums": [], '
     '"max_price": null, "min_price": null, "around_price": null, "price": null, "rating": null, "min_rating": null, "min_abv": null, "max_abv": null, '
     '"strength": null, "count": null, "sold_out": false, "countries": [], "material": null, '
-    '"min_age": null, "age": null, "popular": false, "forum": false, "variety": false, "steps": {}, "unsweetened": false, "real_rum": false, "cooking": false, "use": "", "award": ""}\n'
+    '"min_age": null, "age": null, "popular": false, "forum": false, "variety": false, "steps": {}, "unsweetened": false, "real_rum": false, "cooking": false, "use": "", "award": "", "superlative": null, "unhandled": ""}\n'
     "- intent: \"recommend\" if they want rum suggestions; \"about\" if they ask about "
     "particular rums (opinions, details, a comparison); \"question\" for a general question "
     "about rum (styles, production, sugar, health ...); \"off_topic\" if the message is not "
@@ -143,6 +143,15 @@ UNDERSTAND = PromptTemplate(
     "Flambieren), else false.\n"
     "- variety: true if the rums should differ from each other (a tasting flight, a "
     "colourful mix, different styles, once across the board), else false.\n"
+    "- superlative: if they ask for the most or least of something among ALL rums, \"der "
+    "beste\", \"bestbewertete\", \"stärkste\", \"älteste\", \"teuerste\", \"billigste Rum\" "
+    "(also with conditions: \"der stärkste aus Jamaika\"), as {\"by\": \"rating\" | "
+    "\"alcohol\" | \"age\" | \"price\", \"way\": \"max\" | \"min\"}; \"der schlechteste\" "
+    "-> {\"by\": \"rating\", \"way\": \"min\"}. Not for \"a good rum\" or \"the best rum for "
+    "a Mai Tai\" (a recommendation, not a ranking of all rums); else null.\n"
+    "- unhandled: the part of the new message that none of the fields above can express "
+    "(counting, comparing bottlers or distilleries, statistics, anything else), copied word "
+    "for word from the message; else \"\".\n"
     "Keep wishes from earlier messages unless the new message changes them: \"cheaper!\" "
     "after \"a cheap rum with lots of alcohol\" still wants lots of alcohol.\n"
     "JSON: "
@@ -167,6 +176,9 @@ DOUBLING = 0.15  # without a word about price: minus this per doubling above NOR
 # single-cask bottlings (20 bottles each) that count as much as a rum sold in millions
 NORMAL_PRICE = 30.0
 POOR = 0.4      # minus this for the first rating point below POOR_BELOW, less for each further one
+# "der bestbewertete Rum": a 9.9 from three members says little, so a ranking by rating
+# counts only rums that at least this many members rated
+MIN_RATINGS = 30
 POOR_BELOW = 0.25  # ... the rating quantile of all rums where that starts (the bottom quarter)
 # A step relative to the rums suggested last ("zu teuer", "noch stärker", "jünger") moves
 # these limits; the soft wish of the same kind is then replaced by the step (see follow).
@@ -203,6 +215,11 @@ class Wishes:
     # compared with the rums suggested last, e.g. {"price": "less"} ("zu teuer"),
     # {"alcohol": "more"} ("noch stärker"); the limits follow from those rums (see follow)
     steps: dict[str, str] = field(default_factory=dict)
+    # "der stärkste Rum": {"by": "alcohol", "way": "max"}, ranked over all rums in the code
+    superlative: dict[str, str] = field(default_factory=dict)
+    # the part of the question no field can express: logged, the cases a tool-using agent
+    # would be needed for
+    unhandled: str = ""
     max_abv: float | None = None     # "höchstens 40 %", or set by steps
     max_age: float | None = None
     max_rating: float | None = None
@@ -228,7 +245,7 @@ class Wishes:
         keep = ("intent", "query", "max_price", "min_price", "price", "rating", "min_rating",
                 "min_abv", "max_abv", "strength", "count", "sold_out", "countries", "material",
                 "min_age", "age", "popular", "variety", "unsweetened", "real_rum", "cooking",
-                "use", "award", "reference", "dislike")
+                "use", "award", "reference", "dislike", "superlative")
         carried = {key: getattr(self, key) for key in keep if getattr(self, key)}
         if self.anchored:  # not a budget the user named
             carried.pop("max_price", None)
@@ -338,6 +355,17 @@ class Wishes:
             parts.append("wants rums with a RumX Community Award" if self.award == "any" else
                          f"asks about the RumX Community Award \"{self.award}\" (the places "
                          "are in the headings)")
+        if self.superlative:
+            most = {("rating", "max"): "best rated", ("rating", "min"): "worst rated",
+                    ("alcohol", "max"): "strongest", ("alcohol", "min"): "weakest",
+                    ("age", "max"): "oldest", ("age", "min"): "youngest",
+                    ("price", "max"): "most expensive", ("price", "min"): "cheapest"}[
+                        self.superlative["by"], self.superlative["way"]]
+            parts.append(f"asks for the {most} rum of all: these rums are the top of a ranking "
+                         "of ALL rums in RumX's data that meet their other conditions, in order"
+                         + (f" (only rums with at least {MIN_RATINGS} ratings)" if self.superlative["by"]
+                            == "rating" else "")
+                         + "; the first is the answer. Say if it is sold out")
         if self.cooking:
             parts.append("for baking or cooking, where the rating (for drinking it neat) "
                          "matters little")
@@ -490,7 +518,20 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
                   cooking=data.get("cooking") is True, max_abv=max_abv,
                   steps=_steps(data.get("steps")),
                   use=data["use"].strip()[:80] if isinstance(data.get("use"), str) else "",
-                  award=data["award"].strip()[:80] if isinstance(data.get("award"), str) else "")
+                  award=data["award"].strip()[:80] if isinstance(data.get("award"), str) else "",
+                  superlative=_superlative(data.get("superlative")),
+                  unhandled=data["unhandled"].strip()[:200]
+                  if isinstance(data.get("unhandled"), str) else "")
+
+
+SUPERLATIVE_BY = ("rating", "alcohol", "age", "price")
+
+
+def _superlative(raw) -> dict[str, str]:
+    if not (isinstance(raw, dict) and raw.get("by") in SUPERLATIVE_BY
+            and raw.get("way") in ("max", "min")):
+        return {}
+    return {"by": raw["by"], "way": raw["way"]}
 
 
 def _steps(raw) -> dict[str, str]:

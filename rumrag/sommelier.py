@@ -27,7 +27,7 @@ from .awards import PLACES, WINNERS, Awards
 from .names import NameIndex, words
 from . import config
 from .setup import engine, load_index, make_llm
-from .wishes import (ANCHOR, LIMITS, STEP_UP, UNDERSTAND, Population, Wishes, format_history,
+from .wishes import (ANCHOR, LIMITS, MIN_RATINGS, STEP_UP, UNDERSTAND, Population, Wishes, format_history,
                      looks_german, parse_wishes, rank)
 
 log = logging.getLogger("rum-sommelier")
@@ -662,6 +662,14 @@ class Sommelier:
         if wishes.dislike and _plain(wishes.dislike) not in said:
             log.info("dislike %r is not in the user's words, ignored", wishes.dislike)
             wishes.dislike = ""
+        # The part of the question no field can express: logged (Streamlit Cloud's "Manage app"
+        # logs) to see which questions real users ask that only a tool-using agent could
+        # answer. Copied words only: a model's guess about its own limits is unreliable.
+        if wishes.unhandled:
+            if _plain(wishes.unhandled) in _plain(question):
+                log.warning("unhandled: %r | question: %r", wishes.unhandled, question[:300])
+            else:
+                wishes.unhandled = ""
         # A comparison rum carried over from the last request ("Alternativen?" after Don Papa)
         # stays only while the new message names none of its own. Otherwise "minzig wie der
         # T.D.L Planteray Trinidad, aber zu teuer" after Don Papa kept Don Papa: its price set
@@ -767,6 +775,8 @@ class Sommelier:
         language = wishes.language or "the same language as the request"
         if wishes.intent == "recommend" and wishes.count:
             n_rums = wishes.count  # "a flight of four"
+        if wishes.superlative and wishes.intent in ("about", "question") and not wishes.names:
+            wishes.intent = "recommend"  # "Was ist der stärkste Rum?" asks for rums
         if wishes.award and wishes.intent in ("about", "question") and not wishes.names:
             # "Wer hat bei den Awards bis 30 € gewonnen?" asks for rums from the award list
             wishes.intent = "recommend"
@@ -955,6 +965,51 @@ class Sommelier:
         return " ".join(w for w in re.findall(r"\w+", query)
                         if _STEM.stem(w.lower()) not in self.common)
 
+    def _superlative(self, wishes: Wishes, avoid: set[str]) -> list[str]:
+        """The PLACES rums at the top (or bottom) of all rums by rating, alcohol, age or price
+        that meet the stated conditions, best first. Sold-out rums count too ("der stärkste
+        Rum, den es gibt"), except for price, which only rums on offer have."""
+        from sqlalchemy import text
+        by, way = wishes.superlative["by"], wishes.superlative["way"]
+        key = {"rating": "rating", "alcohol": "abv", "age": "age", "price": "price_eur"}[by]
+        m = lambda k: f"coalesce((metadata_->>'{k}')::float, 0)"  # noqa: E731
+        where = ["metadata_->>'kind' = 'rum'", "metadata_->>'part' = 'profile'",
+                 f"{m(key)} > 0"]
+        params: dict = {}
+        if by == "rating":
+            where.append(f"{m('ratings')} >= :min_ratings")
+            params["min_ratings"] = MIN_RATINGS
+        for k, low, high in (("price_eur", wishes.min_price, wishes.max_price),
+                             ("abv", wishes.min_abv, wishes.max_abv),
+                             ("age", wishes.min_age, wishes.max_age),
+                             ("rating", wishes.min_rating, wishes.max_rating)):
+            if low:
+                where.append(f"{m(k)} >= :{k}_low")
+                params[f"{k}_low"] = low
+            if high:
+                where.append(f"{m(k)} > 0 AND {m(k)} <= :{k}_high")
+                params[f"{k}_high"] = high
+        if wishes.countries:
+            where.append("metadata_->>'country' = ANY(:countries)")
+            params["countries"] = wishes.countries
+        if wishes.material:
+            where.append("metadata_->>'material' = :material")
+            params["material"] = wishes.material
+        if wishes.unsweetened:
+            where.append("metadata_->>'sugar' = 'unsweetened'")
+        if wishes.real_rum:
+            where.append(f"{m('spirit_drink')} = 0 AND {m('spiced')} = 0")
+        if avoid:
+            where.append("NOT (metadata_->>'ref' = ANY(:avoid))")
+            params["avoid"] = sorted(avoid)
+        order = "DESC" if way == "max" else "ASC"
+        with self.index.vector_store._engine.connect() as conn:
+            rows = conn.execute(text(
+                f"SELECT metadata_->>'ref' FROM data_{config.TABLE} WHERE {' AND '.join(where)} "
+                f"ORDER BY {m(key)} {order}, {m('ratings')} DESC LIMIT :n"),
+                {**params, "n": PLACES * 3}).all()
+        return list(dict.fromkeys(ref for ref, in rows))[:PLACES]
+
     def _reviewer_splits(self, refs: set[str]) -> dict[str, tuple[float, float]]:
         """reviewer_split for the rums in the notes, from ALL their reviews (the notes hold
         only the two that fit the question best). One query on the ref index, ~1 ms."""
@@ -1029,6 +1084,11 @@ class Sommelier:
         # a named list it is about the winners, also those sold out by now
         tally = self.awards.tally(wishes.award) if wishes.award.split()[:1] == [WINNERS] else {}
         ranked = category or bool(tally)
+        if wishes.superlative and not places:
+            # "der stärkste / bestbewertete Rum": a ranking of all rums, which no similarity
+            # search can find (it sees only its ~20 best matches). Treated like an award list.
+            order = self._superlative(wishes, avoid)
+            places, ranked = {ref: i + 1 for i, ref in enumerate(order)}, bool(order)
         if places:
             if ranked and not (wishes.max_price or wishes.min_price or wishes.price):
                 # "Who won?" means the winners, also those sold out by now
