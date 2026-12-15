@@ -54,8 +54,8 @@ I18N: dict[str, dict] = {
         "subtitle": "Empfehlungen aus Community-Tasting-Notes von RumX.",
         "examples_label": "Wonach steht dir der Sinn?",
         "examples": [
-            "Süß und weich für Einsteiger, um die 30 €",
-            "Was sagt die Community zum Don Papa?",
+            "Süß und weich für Einsteiger, um die 30\u00a0€",
+            "Was sagt die Community zum Don\u00a0Papa?",
             "Welcher Rum eignet sich zum Backen?",
             "Von welchem teuren Rum sollte ich die Finger lassen?",
         ],
@@ -138,7 +138,7 @@ I18N: dict[str, dict] = {
         "examples_label": "What are you in the mood for?",
         "examples": [
             "Sweet and smooth for beginners, around €30",
-            "What does the community say about Don Papa?",
+            "What does the community say about Don\u00a0Papa?",
             "Which rum is good for baking?",
             "Which expensive rum should I keep my hands off?",
         ],
@@ -584,22 +584,40 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
     text-align: center; font-size: 0.94rem; font-weight: 500;
     color: #F3AE5E; margin: 0 0 0.95rem; letter-spacing: 0.015em;
 }}
+.st-key-examples {{
+    max-width: 680px;
+    margin: 0 auto;
+}}
+.st-key-examples [data-testid="stVerticalBlock"] {{
+    gap: 0.65rem !important;
+}}
+.st-key-examples [data-testid="stHorizontalBlock"] {{
+    align-items: stretch !important;
+}}
+.st-key-examples [data-testid="stColumn"] > div,
+.st-key-examples [data-testid="stElementContainer"],
+.st-key-examples [data-testid="stButton"] {{
+    height: 100%;
+}}
 .st-key-examples button {{
     background: #243A3D;
     border: 1px solid rgba(235, 168, 92, 0.30);
+    border-radius: 0.78rem;
     color: #F6F1E8;
-    min-height: 5.0rem;
-    padding: 0.85rem 1rem;
+    height: 100%;
+    min-height: 4.15rem;
+    padding: 0.8rem 1.15rem;
     text-align: center;
     justify-content: center;
     align-items: center;
-    line-height: 1.42;
+    line-height: 1.38;
     white-space: normal;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
     transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
 }}
 .st-key-examples button p {{
     text-align: center;
+    text-wrap: balance;
     white-space: normal;
     overflow: visible;
     text-overflow: clip;
@@ -871,7 +889,7 @@ img[data-testid="stChatMessageAvatarImage"] {{
     .hero > img {{ width: 102px; height: 102px; margin-bottom: 0.95rem; }}
     .hero h1 {{ font-size: 2.05rem; }}
     .hero-divider {{ margin: 1.2rem auto 0.85rem; }}
-    .st-key-examples button {{ min-height: 4.1rem; padding: 0.7rem 0.9rem; }}
+    .st-key-examples button {{ min-height: 3.55rem; padding: 0.65rem 0.95rem; }}
     [data-testid="stBottomBlockContainer"] {{ padding-bottom: 3.15rem !important; }}
     .sources-head {{
         font-size: 0.60rem;
@@ -1790,9 +1808,11 @@ if not st.session_state.messages and not question:
         st.markdown(f'<p class="examples-label">{T["examples_label"]}</p>',
                     unsafe_allow_html=True)
         with st.container(key="examples"):
-            for col, example in zip(st.columns(len(EXAMPLES), gap="small"), EXAMPLES):
-                if col.button(example, width="stretch"):
-                    question = example
+            for i in range(0, len(EXAMPLES), 2):
+                row = EXAMPLES[i:i + 2]
+                for col, example in zip(st.columns(len(row), gap="small"), row):
+                    if col.button(example, width="stretch"):
+                        question = example
 if question:
     question = question[:MAX_QUESTION]  # max_chars is only checked in the browser
     examples.empty()
