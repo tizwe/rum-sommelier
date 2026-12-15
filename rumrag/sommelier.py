@@ -457,13 +457,15 @@ def _shared(anchor: dict[str, str], anchor_meta: dict, other: dict[str, str],
 
 def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
              population: Population | None = None,
-             similar: dict[str, str] | None = None) -> str:
+             similar: dict[str, str] | None = None,
+             advised: dict[str, str] | None = None) -> str:
     """The notes for the LLM, grouped by rum: one heading with id and key facts in words
     ("no current offer" rather than price_eur 0), then its profile, then its reviews. Raw
     metadata in front of every chunk costs tokens and needs rules to explain it, and a model
     comparing two rums mixes up chunks that are not grouped. compare: rums the user named
     only as a comparison ("sweet like A"); their heading says so. similar: rums suggested
-    because they resemble the best match, with what they share; their heading says so too."""
+    because they resemble the best match, with what they share; their heading says so too.
+    advised: rums recommended in a forum thread shown in the notes, with the thread."""
     groups: dict[str, dict] = {}
     for n in nodes:
         m = n.node.metadata
@@ -521,7 +523,9 @@ def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
                      + ", ".join(facts)
                      + (" (the user's comparison, not a recommendation)" if ref in compare else "")
                      + (f" (suggested because it is similar to {similar[ref]})"
-                        if similar and ref in similar else "")]
+                        if similar and ref in similar else "")
+                     + (f" (recommended by members in forum thread [{advised[ref]}])"
+                        if advised and ref in advised else "")]
             if g["profile"]:
                 lines += ["Profile:", *g["profile"]]
             if g["reviews"]:
@@ -662,6 +666,24 @@ def _post_number(node: NodeWithScore) -> int:
     starting with "#7 @name", so the post number gives the reading order."""
     m = re.search(r"#(\d+)", node.node.get_content())
     return int(m.group(1)) if m else 0
+
+
+def _recommended_in(chunks: list[NodeWithScore]) -> list[str]:
+    """The rums the replies in these forum chunks link, in order. The opening post is left
+    out: there the asker names what they drink now ("Don Papa, Kraken"), not advice. So is
+    the opening of a quoted post ("reply to #1: ...")."""
+    rums = []
+    for chunk in chunks:
+        for post in chunk.node.get_content().split("\n\n---\n\n"):
+            number = re.match(r"\s*#(\d+)", post)
+            if not number or number.group(1) == "1":
+                continue
+            post = re.sub(r'\(reply to #\d+: ".*?"\)', "", post, flags=re.S)
+            rums += re.findall(r"\bRX\d+\b", post)
+    return list(dict.fromkeys(rums))
+
+
+FORUM = 0.5  # a rum the matching forum thread recommends: half as much as a stated wish
 
 
 def _eq(key, value):
@@ -963,6 +985,41 @@ class Sommelier:
             # they name again is still welcome (referred).
             avoid |= {ref for role, text in history or [] if role == "assistant"
                       for ref in re.findall(r"\bRX\d+\b", text)} - set(referred)
+        # Forum threads (filters only apply to rums). Hybrid mode returns up to forum_k
+        # chunks from each search, so 1 means at most two.
+        if wishes.forum:  # "what does the forum recommend?": the threads are the answer
+            forum_k = max(forum_k, 3)
+        forum = [_eq("kind", "forum")]
+        advised: dict[str, str] = {}  # rum -> forum thread that recommends it
+        hits = self._search(query, forum, forum_k, "hybrid")
+        by_query = {n.node.metadata["ref"] for n in hits}
+        # Many threads are German and the search query is English: the question itself
+        # finds them better.
+        if question.strip() != wishes.query.strip():
+            own = QueryBundle(question, embedding=Settings.embed_model.get_query_embedding(question))
+            by_question = self._search(own, forum, 1)
+            hits += by_question
+            by_query &= {n.node.metadata["ref"] for n in by_question}
+        else:
+            by_query = set()
+        hits = list({n.node.node_id: n for n in hits}.values())  # found by both searches
+        # One chunk is a fragment of a long discussion (post 7 of 14): the two best threads
+        # get up to three of their best chunks, in reading order, so their advice is whole.
+        top = list(dict.fromkeys(n.node.metadata["ref"] for n in hits))[:2]
+        forum_nodes: list[NodeWithScore] = []
+        for ref in top:
+            more = self._search(query, [_eq("ref", ref)], 3)
+            ids = {n.node.node_id for n in more}
+            more += [n for n in hits if n.node.metadata["ref"] == ref and n.node.node_id not in ids]
+            forum_nodes += sorted(more, key=_post_number)
+            # A thread that both searches found (the English query and the question in
+            # its own words), or one asked for: the rums its members recommend in the
+            # posts shown compete in the ranking. Else the answer can only pass on the
+            # thread's mood ("go for less sweet") with rums the search found instead.
+            if wishes.intent == "recommend" and (ref in by_query or wishes.forum):
+                for rum in _recommended_in(more):
+                    advised.setdefault(rum, ref)
+        forum_nodes += [n for n in hits if n.node.metadata["ref"] not in top]
         if referred and wishes.intent != "recommend":
             picked, step_up, similar = referred, None, {}
         else:
@@ -976,7 +1033,8 @@ class Sommelier:
                                        (self.names.find(name, 1) for name in wishes.reference)
                                        if refs))[:2] if not wishes.dislike else [])
             picked, step_up, similar = self._pick(query, rum_filters, wishes, n_rums,
-                                                  candidates, avoid, use, like, examples)
+                                                  candidates, avoid, use, like, examples,
+                                                  advised)
             picked = list(dict.fromkeys(referred + picked))[:n_rums]
             step_up = step_up if step_up not in picked else None
         self.last_step_up = step_up
@@ -1008,27 +1066,7 @@ class Sommelier:
                 nodes += sides.values()
             else:
                 nodes += self._search(query, reviews, k)
-        # Forum threads (filters only apply to rums). Hybrid mode returns up to forum_k
-        # chunks from each search, so 1 means at most two.
-        if wishes.forum:  # "what does the forum recommend?": the threads are the answer
-            forum_k = max(forum_k, 3)
-        forum = [_eq("kind", "forum")]
-        hits = self._search(query, forum, forum_k, "hybrid")
-        # Many threads are German and the search query is English: the question itself
-        # finds them better.
-        if question.strip() != wishes.query.strip():
-            own = QueryBundle(question, embedding=Settings.embed_model.get_query_embedding(question))
-            hits += self._search(own, forum, 1)
-        hits = list({n.node.node_id: n for n in hits}.values())  # found by both searches
-        # One chunk is a fragment of a long discussion (post 7 of 14): the two best threads
-        # get up to three of their best chunks, in reading order, so their advice is whole.
-        top = list(dict.fromkeys(n.node.metadata["ref"] for n in hits))[:2]
-        for ref in top:
-            more = self._search(query, [_eq("ref", ref)], 3)
-            ids = {n.node.node_id for n in more}
-            more += [n for n in hits if n.node.metadata["ref"] == ref and n.node.node_id not in ids]
-            nodes += sorted(more, key=_post_number)
-        nodes += [n for n in hits if n.node.metadata["ref"] not in top]
+        nodes += forum_nodes
         # The rum named as a comparison is not recommended, but its profile tells the model
         # what "like A" means (and whether A really is what the user thinks it is).
         compare = list(dict.fromkeys(refs[0] for refs in
@@ -1041,8 +1079,12 @@ class Sommelier:
         step("answer")
         similar = {ref: note for ref, note in similar.items() if ref in picked}
         self.last_similar = similar
+        advised = {ref: thread for ref, thread in advised.items()
+                   if ref in picked or ref == step_up}
+        if advised:
+            _fired("forum_rums")
         fields = dict(context_str=counted + _context(nodes, frozenset(compare),
-                                                     self.population, similar),
+                                                     self.population, similar, advised),
                       history=format_history(history),
                       task=TASKS[wishes.intent].format(
                           # "4 Rums": "at most 4" let the model stop at two
@@ -1303,11 +1345,13 @@ class Sommelier:
     def _pick(self, query: QueryBundle, rum_filters: list[MetadataFilter], wishes: Wishes,
               n_rums: int, candidates: int, avoid: set[str] = frozenset(),
               use: QueryBundle | None = None, like: list[str] = (),
-              examples: list[str] = ()) -> tuple[list[str], str | None, dict[str, str]]:
+              examples: list[str] = (), advised: dict[str, str] | None = None
+              ) -> tuple[list[str], str | None, dict[str, str]]:
         """Stage 1 + ranking: the rums to show, the optional "a bit more" rum, and for rums
         found as similar to another rum what they share with it (see _similar).
         like: rums they want something similar to ("so etwas wie Don Papa").
-        examples: rums to show in this order (see _count_notes)."""
+        examples: rums to show in this order (see _count_notes).
+        advised: rums a matching forum thread recommends, with the thread (see ask)."""
         # k counts chunks, and a rum can have several, so ask for more to get ~20 rums
         k = candidates * 3 // 2
         # "ausgezeichnet", "Platz 3 bei den Awards bis 30 €": only the rums on the award lists
@@ -1468,6 +1512,21 @@ class Sommelier:
         fits = dict(use_fit)
         for ref, fit_ in _spread(like_score).items():
             fits[ref] = fits.get(ref, 0.0) + fit_
+        # Rums the forum thread recommends (El Dorado 12 as the step after Don Papa) are
+        # rarely among the best text matches. Those that pass the filters (budget, sold out)
+        # join like the rums found for the use, and the advice counts like half a wish.
+        advised = [ref for ref in advised or {} if ref not in avoid]
+        if advised:
+            missing = [ref for ref in advised if ref not in meta]
+            if missing:
+                for hit in self._search(query, rum_filters + [
+                        MetadataFilter(key="ref", value=missing, operator=FilterOperator.IN),
+                        _eq("part", "profile")], 3 * len(missing), "default"):
+                    meta.setdefault(hit.node.metadata["ref"], hit.node.metadata)
+            for ref in advised:
+                if ref in meta:
+                    relevance.setdefault(ref, floor)
+                    fits[ref] = fits.get(ref, 0.0) + FORUM
         if places:
             # every rum on the list, also those the search did not bring up
             missing = sorted(set(places) - set(relevance) - set(avoid))
@@ -1508,7 +1567,9 @@ class Sommelier:
         def fit(ref: str) -> float:  # 0..1: how well it matches the question or the use
             return max(question_fit.get(ref, 0.0), use_fit.get(ref, 0.0))
         anchor = max(picked, key=fit)
-        weak = [r for r in picked if r != anchor and fit(r) < fit(anchor) * WEAK]
+        # a rum the forum recommends is there for the advice, not for matching the words
+        weak = [r for r in picked if r != anchor and r not in advised
+                and fit(r) < fit(anchor) * WEAK]
         if not weak or fit(anchor) < WEAK:
             return picked, step_up, {}
         keep = [r for r in picked if r not in weak]
