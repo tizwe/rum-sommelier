@@ -398,6 +398,9 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
     position: relative;
     z-index: 1;
 }}
+[data-testid="stBottom"] {{
+    overflow-x: clip;
+}}
 [data-testid="stBottom"],
 [data-testid="stBottom"] > div {{
     background: transparent !important;
