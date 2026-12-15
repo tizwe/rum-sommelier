@@ -466,13 +466,17 @@ img[data-testid="stChatMessageAvatarImage"] {{
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 0.6rem;
+    gap: 0.65rem;
     padding-bottom: 0.42rem;
     font-size: 0.67rem;
-    letter-spacing: 0.13em;
+    letter-spacing: 0.11em;
     text-transform: uppercase;
     font-weight: 600;
     color: rgba(184, 204, 208, 0.78);
+}}
+.sources-head .sources-meta {{
+    font-size: inherit;
+    color: inherit;
 }}
 .sources-list {{
     border-top: 1px solid rgba(246, 241, 232, 0.10);
@@ -481,7 +485,7 @@ img[data-testid="stChatMessageAvatarImage"] {{
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 0.65rem;
+    gap: 0.75rem;
     padding: 0.46rem 0;
     border-bottom: 1px solid rgba(246, 241, 232, 0.09);
     font-size: 0.86rem;
@@ -491,36 +495,47 @@ img[data-testid="stChatMessageAvatarImage"] {{
     border-bottom: none;
 }}
 .sources-name {{
+    display: flex;
+    align-items: baseline;
     min-width: 0;
     flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }}
 .sources-idx {{
-    display: inline-block;
-    min-width: 1.15rem;
+    flex-shrink: 0;
+    min-width: 1.25rem;
     color: #F3AE5E;
     font-size: 0.78rem;
     font-variant-numeric: tabular-nums;
 }}
 .sources-name a {{
+    display: inline-flex;
+    align-items: baseline;
+    min-width: 0;
+    max-width: 100%;
     color: #F2CC87 !important;
     text-decoration: none !important;
     font-weight: 500;
     transition: color 0.16s ease;
 }}
+.sources-label {{
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}}
 .sources-name a::after {{
-    content: " ↗";
-    display: inline-block;
+    content: "↗";
+    flex-shrink: 0;
+    margin-left: 0.28em;
     font-size: 0.72em;
-    color: rgba(242, 204, 135, 0.55);
+    color: rgba(242, 204, 135, 0.58);
     transition: transform 0.16s ease, color 0.16s ease;
 }}
 .sources-name a:hover {{
     color: #FFD996 !important;
-    text-decoration: underline !important;
-    text-decoration-color: rgba(255, 217, 150, 0.55) !important;
+}}
+.sources-name a:hover .sources-label {{
+    text-decoration: underline;
+    text-decoration-color: rgba(255, 217, 150, 0.55);
     text-underline-offset: 3px;
 }}
 .sources-name a:hover::after {{
@@ -528,8 +543,8 @@ img[data-testid="stChatMessageAvatarImage"] {{
     transform: translate(1.5px, -1.5px);
 }}
 .sources-tag {{
-    display: inline-block;
-    margin-right: 0.35rem;
+    flex-shrink: 0;
+    margin-right: 0.4rem;
     font-size: 0.68rem;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -537,13 +552,16 @@ img[data-testid="stChatMessageAvatarImage"] {{
 }}
 .sources-meta {{
     display: grid;
-    grid-template-columns: 3.6rem 3.3rem 2.9rem 3.0rem;
-    gap: 0.5rem;
+    grid-template-columns: 4.3rem 3.7rem 3.4rem 3.2rem;
+    gap: 0.65rem;
     text-align: right;
     font-variant-numeric: tabular-nums;
     font-size: 0.82rem;
     color: #B8CCD0;
     flex-shrink: 0;
+}}
+.sources-meta > span {{
+    white-space: nowrap;
 }}
 .sources-meta .sources-score {{
     color: #F6F1E8;
@@ -605,12 +623,16 @@ img[data-testid="stChatMessageAvatarImage"] {{
     .hero-divider {{ margin: 1.2rem auto 0.85rem; }}
     .st-key-examples button {{ min-height: 4.1rem; padding: 0.7rem 0.9rem; }}
     [data-testid="stBottomBlockContainer"] {{ padding-bottom: 3.15rem !important; }}
+    .sources-head {{
+        font-size: 0.60rem;
+        letter-spacing: 0.06em;
+    }}
     .sources-meta {{
-        grid-template-columns: 3.1rem 2.85rem 2.45rem 2.65rem;
+        grid-template-columns: 3.55rem 3.1rem 2.8rem 2.75rem;
         gap: 0.32rem;
         font-size: 0.76rem;
     }}
-    .sources-row {{ font-size: 0.8rem; gap: 0.4rem; }}
+    .sources-row {{ font-size: 0.8rem; gap: 0.45rem; }}
     .disclaimer {{
         bottom: 0.38rem; padding: 0 124px 0 16px;
         text-align: center; font-size: 0.68rem; line-height: 1.3;
@@ -692,12 +714,14 @@ def _source_row_html(s, idx: int | None = None) -> str:
     idx_html = f'<span class="sources-idx">{idx}</span>' if idx is not None else ""
     url = html.escape(s.url, quote=True)
     name = html.escape(s.name)
+    name_tip = html.escape(s.name, quote=True)
     if s.kind == "forum":
         return (
             f'<div class="sources-row">'
             f'<div class="sources-name">{idx_html}'
             f'<span class="sources-tag">Forum</span>'
-            f'<a href="{url}" target="_blank" rel="noopener noreferrer">{name}</a></div>'
+            f'<a href="{url}" title="{name_tip}" target="_blank" rel="noopener noreferrer">'
+            f'<span class="sources-label">{name}</span></a></div>'
             f'</div>'
         )
     ratings = getattr(s, "ratings", None)
@@ -707,7 +731,7 @@ def _source_row_html(s, idx: int | None = None) -> str:
     price_txt = f"{s.price_eur:.0f} €" if s.price_eur else "—"
     price_cls = "" if s.price_eur else ' class="sources-empty"'
     age_val = getattr(s, "age", None)
-    age_txt = f"{age_val:g} J.".replace(".", ",") if age_val else "—"
+    age_txt = f"{age_val:g}".replace(".", ",") + " J." if age_val else "—"
     age_cls = "" if age_val else ' class="sources-empty"'
     abv_val = getattr(s, "abv", None)
     abv_txt = f"{abv_val:g} %".replace(".", ",") if abv_val else "—"
@@ -715,7 +739,8 @@ def _source_row_html(s, idx: int | None = None) -> str:
     return (
         f'<div class="sources-row">'
         f'<div class="sources-name">{idx_html}'
-        f'<a href="{url}" target="_blank" rel="noopener noreferrer">{name}</a></div>'
+        f'<a href="{url}" title="{name_tip}" target="_blank" rel="noopener noreferrer">'
+        f'<span class="sources-label">{name}</span></a></div>'
         f'<div class="sources-meta">'
         f'<span class="{score_cls}"{score_tip}>{score_txt}</span>'
         f'<span{price_cls}>{price_txt}</span>'
