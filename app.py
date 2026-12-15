@@ -27,11 +27,7 @@ from rumrag.models import model_choices  # noqa: E402
 # rumrag.setup / rumrag.sommelier import torch & llama_index (~4 s cold start);
 # loaded below after the splash screen is already visible.
 
-LABELS = {"ollama": "Lokal (Ollama)", "anthropic": "Claude", "openai": "ChatGPT", "gemini": "Gemini"}
 KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GOOGLE_API_KEY"}
-# Budget and wishes go into the message itself; the sommelier reads them from there.
-EXAMPLES = ["Süß und weich für Einsteiger, um die 30 €", "Funky Jamaica-Rum für einen Mai Tai",
-            "Was halten Kenner vom Don Papa?"]
 # Guards for the hosted demo, where questions run on the app owner's keys:
 MAX_QUESTION = 500  # characters per question; a pasted essay would cost as much as 20 questions
 DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "150"))  # questions per day on those keys, all visitors
@@ -49,7 +45,174 @@ LOGO_PATH = ASSETS_DIR / "logo.png"
 SIDEBAR_SCENE_PATH = ASSETS_DIR / "sidebar_scene.webp"
 BORDER_CANE_PATH = ASSETS_DIR / "border_cane_left.webp"
 BORDER_STILL_PATH = ASSETS_DIR / "border_still_right.webp"
-SUBTITLE = "Empfehlungen aus Community-Tasting-Notes von RumX."
+
+# Budget and wishes go into the message itself; the sommelier reads them from there.
+I18N: dict[str, dict] = {
+    "de": {
+        "labels": {"ollama": "Lokal (Ollama)", "anthropic": "Claude",
+                   "openai": "ChatGPT", "gemini": "Gemini"},
+        "subtitle": "Empfehlungen aus Community-Tasting-Notes von RumX.",
+        "examples_label": "Wonach steht dir der Sinn?",
+        "examples": [
+            "Süß und weich für Einsteiger, um die 30 €",
+            "Funky Jamaica-Rum für einen Mai Tai",
+            "Was halten Kenner vom Don Papa?",
+        ],
+        "chat_placeholder": "Was magst du? Aromen, Anlass, Budget ...",
+        "new_chat": "Neuer Chat",
+        "ai_model": "KI-Modell",
+        "provider": "Anbieter",
+        "api_key": "API-Key",
+        "api_key_env": "leer lassen: hinterlegter Key",
+        "api_key_missing": "oder {env} in .env",
+        "api_key_help": "Wird nur für diese Sitzung verwendet.",
+        "model": "Modell",
+        "ollama_caption": "Läuft auf deinem Rechner, kostenlos. Braucht eine laufende Ollama-App.",
+        "vignette_caption": "Tasting Notes · Community-Wissen",
+        "splash_text": "Das Glas wird schon mal geschwenkt ...",
+        "tech_details": "Technische Details",
+        "sources": "Quellen",
+        "col_rating": "Wertung",
+        "col_price": "Preis",
+        "col_age": "Alter",
+        "col_abv": "Alk.",
+        "ratings_tip": "{n} Bewertungen",
+        "more_matches": "Weitere Treffer der Suche",
+        "more_matches_caption": "Gefunden, aber in der Antwort nicht verwendet.",
+        "busy_retry": "Ein Modell ist überlastet, frage {model} ...",
+        "fallback_note": "{model} war überlastet, geantwortet hat {provider} ({current}).",
+        "err_limit": ("Für heute sind die {limit} Fragen der Demo aufgebraucht. Morgen geht's "
+                      "weiter, oder trag links einen eigenen API-Key ein."),
+        "err_db": ("Bei der Suche in den Rums ist etwas schiefgegangen. Versuch es "
+                   "nochmal oder frag etwas anders."),
+        "err_max_tokens": ("Mitten im Logbuch-Eintrag ist mir die Tinte ausgegangen, die Antwort "
+                           "wurde zu lang. Frag gern nochmal, vielleicht etwas enger gefasst."),
+        "err_no_reply": "{provider} hat nicht geantwortet. {hint}",
+        "hint_rate": "Anfragelimit erreicht. Gratis-Kontingente sind klein: später nochmal oder anderes Modell.",
+        "hint_busy": "Das Modell ist gerade überlastet. Versuch es gleich nochmal oder wähle ein anderes.",
+        "hint_404": "Dieses Modell gibt es nicht (mehr). Wähle ein anderes, die Liste prüft das stündlich.",
+        "hint_auth": "Der API-Key fehlt oder ist ungültig.",
+        "hint_ollama": "Läuft die Ollama-App, und ist das Modell installiert (ollama list)?",
+        "switch_label": "**DE** · EN",
+        "switch_help": "Switch to English",
+        "thinking": [
+            "Zuckerrohr ernten ...",
+            "Melasse anrühren ...",
+            "Zuckerrohrsaft pressen ...",
+            "Hefe wecken ...",
+            "Dunder-Pit anwerfen ...",
+            "Kupferbrennblase anheizen ...",
+            "Vorlauf abtrennen ...",
+            "Eichenfässer ausbrennen ...",
+            "Tropische Reifung abwarten ...",
+            "Angel's Share berechnen ...",
+            "Solera-Pyramide durchleuchten ...",
+            "Im Fasskeller stöbern ...",
+            "Fassprobe ziehen ...",
+            "Fassstärke nachmessen ...",
+            "Korken ziehen ...",
+            "Ins Nosing-Glas einschenken ...",
+            "Glas schwenken ...",
+            "Dem Rum Zeit zum Atmen geben ...",
+            "Ester schnüffeln ...",
+            "Nach Funk suchen ...",
+            "High-Ester-Alarm prüfen ...",
+            "Ein paar Tropfen Wasser zugeben ...",
+            "Abgang messen ...",
+            "Tasting-Notes wälzen ...",
+            "RumX-Regale durchkämmen ...",
+            "Schatzkarte entfalten ...",
+            "Shaker polieren ...",
+            "Limetten auspressen ...",
+            "Eiswürfel crashen ...",
+            "Orgeat abschmecken ...",
+            "Sherry im Fass vergessen ...",
+            "Steche C<>H nach ...",
+        ],
+    },
+    "en": {
+        "labels": {"ollama": "Local (Ollama)", "anthropic": "Claude",
+                   "openai": "ChatGPT", "gemini": "Gemini"},
+        "subtitle": "Recommendations from RumX community tasting notes.",
+        "examples_label": "What are you in the mood for?",
+        "examples": [
+            "Sweet and smooth for beginners, around €30",
+            "Funky Jamaican rum for a Mai Tai",
+            "What do connoisseurs think of Don Papa?",
+        ],
+        "chat_placeholder": "What do you like? Flavors, occasion, budget ...",
+        "new_chat": "New chat",
+        "ai_model": "AI Model",
+        "provider": "Provider",
+        "api_key": "API key",
+        "api_key_env": "leave blank: built-in key",
+        "api_key_missing": "or {env} in .env",
+        "api_key_help": "Used for this session only.",
+        "model": "Model",
+        "ollama_caption": "Runs locally on your machine for free. Requires a running Ollama app.",
+        "vignette_caption": "Tasting Notes · Community Wisdom",
+        "splash_text": "Swirling the glass ...",
+        "tech_details": "Technical details",
+        "sources": "Sources",
+        "col_rating": "Rating",
+        "col_price": "Price",
+        "col_age": "Age",
+        "col_abv": "ABV",
+        "ratings_tip": "{n} ratings",
+        "more_matches": "More search matches",
+        "more_matches_caption": "Found during search, but not cited in the answer.",
+        "busy_retry": "One model is overloaded, asking {model} ...",
+        "fallback_note": "{model} was overloaded, answered by {provider} ({current}).",
+        "err_limit": ("Today's {limit} demo questions are used up. Come back tomorrow, "
+                      "or enter your own API key in the sidebar."),
+        "err_db": ("Something went wrong while searching the rums. Try again "
+                   "or rephrase your question."),
+        "err_max_tokens": ("Ran out of ink mid-logbook entry — the answer got too long. "
+                           "Feel free to ask again, maybe a bit more focused."),
+        "err_no_reply": "{provider} did not respond. {hint}",
+        "hint_rate": "Rate limit reached. Free tiers are small: try again later or pick another model.",
+        "hint_busy": "This model is currently overloaded. Try again shortly or pick another one.",
+        "hint_404": "This model is no longer available. Pick another — the list refreshes hourly.",
+        "hint_auth": "The API key is missing or invalid.",
+        "hint_ollama": "Is the Ollama app running and the model installed (ollama list)?",
+        "switch_label": "DE · **EN**",
+        "switch_help": "Auf Deutsch wechseln",
+        "thinking": [
+            "Harvesting sugar cane ...",
+            "Stirring the molasses ...",
+            "Pressing fresh cane juice ...",
+            "Waking the wild yeast ...",
+            "Checking the dunder pit ...",
+            "Heating the copper pot still ...",
+            "Cutting the heads and tails ...",
+            "Charring the oak casks ...",
+            "Waiting on tropical aging ...",
+            "Calculating the angel's share ...",
+            "Inspecting the solera stack ...",
+            "Rummaging through the rickhouse ...",
+            "Drawing a cask sample ...",
+            "Checking cask strength ...",
+            "Popping the cork ...",
+            "Pouring into a nosing glass ...",
+            "Swirling the glass ...",
+            "Letting the rum breathe ...",
+            "Sniffing for esters ...",
+            "Hunting for Jamaican funk ...",
+            "Checking the high-ester gauge ...",
+            "Adding a few drops of water ...",
+            "Timing the finish ...",
+            "Flipping through tasting notes ...",
+            "Scanning the RumX shelves ...",
+            "Unrolling the treasure map ...",
+            "Polishing the shaker ...",
+            "Squeezing fresh limes ...",
+            "Crushing ice ...",
+            "Tasting the orgeat ...",
+            "Forgetting sherry in the cask ...",
+            "Blending a C<>H mark ...",
+        ],
+    },
+}
 
 
 def _svg_uri(svg: str) -> str:
@@ -73,7 +236,19 @@ BORDER_STILL_URI = _data_uri(BORDER_STILL_PATH, "image/webp")
 
 CSS = f"""
 <style>
-header[data-testid="stHeader"] {{ background: transparent; }}
+header[data-testid="stHeader"] {{
+    background: transparent;
+    pointer-events: none !important;
+}}
+header[data-testid="stHeader"] [data-testid="stToolbar"],
+header[data-testid="stHeader"] [data-testid="stToolbar"] > div {{
+    pointer-events: none !important;
+}}
+header[data-testid="stHeader"] button,
+[data-testid="stExpandSidebarButton"],
+[data-testid="stExpandSidebarButton"] * {{
+    pointer-events: auto !important;
+}}
 [data-testid="stStatusWidget"],
 [data-testid="stToolbarActions"] {{ display: none !important; }}
 [data-testid="stExpandSidebarButton"],
@@ -81,7 +256,9 @@ header[data-testid="stHeader"] {{ background: transparent; }}
     visibility: visible !important;
     opacity: 1 !important;
 }}
+button[data-testid="stExpandSidebarButton"],
 [data-testid="stExpandSidebarButton"] button,
+button[data-testid="stSidebarCollapseButton"],
 [data-testid="stSidebarCollapseButton"] button {{
     width: 2.6rem !important;
     height: 2.6rem !important;
@@ -92,13 +269,47 @@ header[data-testid="stHeader"] {{ background: transparent; }}
     border-radius: 0.55rem !important;
     transition: background-color 0.18s ease !important;
 }}
+button[data-testid="stExpandSidebarButton"],
 [data-testid="stExpandSidebarButton"] button {{
     background: rgba(246, 241, 232, 0.075) !important;
     backdrop-filter: blur(4px);
+    transform: translateY(-3px);
 }}
+button[data-testid="stExpandSidebarButton"]:hover,
 [data-testid="stExpandSidebarButton"] button:hover,
+button[data-testid="stSidebarCollapseButton"]:hover,
 [data-testid="stSidebarCollapseButton"] button:hover {{
     background: rgba(246, 241, 232, 0.15) !important;
+}}
+/* Subtle top-right DE/EN toggle aligned with the left sidebar button */
+.st-key-lang_switch {{
+    position: fixed !important;
+    top: 0.38rem;
+    right: 1rem;
+    width: auto !important;
+    z-index: 999991;
+    margin: 0 !important;
+}}
+.st-key-lang_switch button {{
+    height: 2.6rem !important;
+    min-height: 2.6rem !important;
+    padding: 0 0.75rem !important;
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: rgba(182, 201, 203, 0.52) !important;
+    border-radius: 0.55rem !important;
+    font-size: 0.82rem !important;
+    font-weight: 400 !important;
+    letter-spacing: 0.04em;
+    transition: background-color 0.18s ease !important;
+}}
+.st-key-lang_switch button strong {{
+    color: #F6F1E8 !important;
+    font-weight: 600 !important;
+}}
+.st-key-lang_switch button:hover {{
+    background: rgba(246, 241, 232, 0.12) !important;
 }}
 [data-testid="stExpandSidebarButton"] svg,
 [data-testid="stSidebarCollapseButton"] svg {{
@@ -612,8 +823,9 @@ img[data-testid="stChatMessageAvatarImage"] {{
     font-weight: 600;
     padding: 0 1px;
 }}
-/* the frame that holds the helper script takes no room */
-[data-testid="stElementContainer"]:has([data-testid="stIFrame"]) {{ display: none; }}
+/* the frame that holds the helper script and language marker take no room */
+[data-testid="stElementContainer"]:has([data-testid="stIFrame"]),
+[data-testid="stElementContainer"]:has(#rum-lang-cfg) {{ display: none; }}
 
 @media (max-width: 640px) {{
     [data-testid="stMainBlockContainer"] {{ padding-top: 2.8rem; }}
@@ -710,7 +922,8 @@ def render(answer: str, sources) -> str:
     return CITATION.sub(link, answer.replace("$", "\\$"))  # "$" would start a formula
 
 
-def _source_row_html(s, idx: int | None = None) -> str:
+def _source_row_html(s, idx: int | None = None, lang: str = "de") -> str:
+    t = I18N[lang]
     idx_html = f'<span class="sources-idx">{idx}</span>' if idx is not None else ""
     url = html.escape(s.url, quote=True)
     name = html.escape(s.name)
@@ -724,17 +937,24 @@ def _source_row_html(s, idx: int | None = None) -> str:
             f'<span class="sources-label">{name}</span></a></div>'
             f'</div>'
         )
+    fmt = (lambda v: f"{v:g}".replace(".", ",")) if lang == "de" else (lambda v: f"{v:g}")
     ratings = getattr(s, "ratings", None)
-    score_txt = f"{s.rating:g}/10".replace(".", ",") if s.rating else "—"
+    score_txt = f"{fmt(s.rating)}/10" if s.rating else "—"
     score_cls = "sources-score" if s.rating else "sources-empty"
-    score_tip = f' title="{ratings} Bewertungen"' if s.rating and ratings else ""
-    price_txt = f"{s.price_eur:.0f} €" if s.price_eur else "—"
+    score_tip = (f' title="{t["ratings_tip"].format(n=ratings)}"'
+                 if s.rating and ratings else "")
+    price_txt = ((f"{s.price_eur:.0f} €" if lang == "de" else f"€{s.price_eur:.0f}")
+                 if s.price_eur else "—")
     price_cls = "" if s.price_eur else ' class="sources-empty"'
     age_val = getattr(s, "age", None)
-    age_txt = f"{age_val:g}".replace(".", ",") + " J." if age_val else "—"
+    if age_val:
+        age_unit = " J." if lang == "de" else (" yr" if age_val == 1 else " yrs")
+        age_txt = fmt(age_val) + age_unit
+    else:
+        age_txt = "—"
     age_cls = "" if age_val else ' class="sources-empty"'
     abv_val = getattr(s, "abv", None)
-    abv_txt = f"{abv_val:g} %".replace(".", ",") if abv_val else "—"
+    abv_txt = (f"{fmt(abv_val)} %" if lang == "de" else f"{fmt(abv_val)}%") if abv_val else "—"
     abv_cls = "" if abv_val else ' class="sources-empty"'
     return (
         f'<div class="sources-row">'
@@ -750,50 +970,56 @@ def _source_row_html(s, idx: int | None = None) -> str:
     )
 
 
-def _sources_table_html(items, order: dict[str, int] | None = None, nested: bool = False) -> str:
+def _sources_table_html(items, order: dict[str, int] | None = None,
+                        nested: bool = False, lang: str = "de") -> str:
+    t = I18N[lang]
     has_rums = any(s.kind != "forum" for s in items)
     meta_head = (
-        '<div class="sources-meta"><span>Wertung</span><span>Preis</span>'
-        '<span>Alter</span><span>Alk.</span></div>'
+        f'<div class="sources-meta"><span>{t["col_rating"]}</span><span>{t["col_price"]}</span>'
+        f'<span>{t["col_age"]}</span><span>{t["col_abv"]}</span></div>'
         if has_rums else ""
     )
     head = (
         "" if nested
-        else f'<div class="sources-head"><span>Quellen</span>{meta_head}</div>'
+        else f'<div class="sources-head"><span>{t["sources"]}</span>{meta_head}</div>'
     )
-    rows = "".join(_source_row_html(s, order[s.ref] if order else None) for s in items)
+    rows = "".join(_source_row_html(s, order[s.ref] if order else None, lang=lang)
+                   for s in items)
     cls = "sources-block sources-block--nested" if nested else "sources-block"
     return f'<div class="{cls}">{head}<div class="sources-list">{rows}</div></div>'
 
 
-def show_sources(sources, answer: str) -> None:
+def show_sources(sources, answer: str, lang: str = "de") -> None:
+    t = I18N[lang]
     order = numbers(answer)
     cited = sorted((s for s in sources if s.ref in order), key=lambda s: order[s.ref])
     others = [s for s in sources if s.ref not in order]
     if cited:
-        st.markdown(_sources_table_html(cited, order=order), unsafe_allow_html=True)
+        st.markdown(_sources_table_html(cited, order=order, lang=lang), unsafe_allow_html=True)
     if others:
-        with st.expander("Weitere Treffer der Suche"):
-            st.caption("Gefunden, aber in der Antwort nicht verwendet.")
-            st.markdown(_sources_table_html(others, nested=True), unsafe_allow_html=True)
+        with st.expander(t["more_matches"]):
+            st.caption(t["more_matches_caption"])
+            st.markdown(_sources_table_html(others, nested=True, lang=lang),
+                        unsafe_allow_html=True)
 
 
-def error_hint(e: Exception, provider: str) -> str:
+def error_hint(e: Exception, provider: str, lang: str = "de") -> str:
     """A short explanation for the errors cloud models usually give."""
     from rumrag.setup import is_busy, is_database_error
     if is_database_error(e):  # its message holds SQL full of digits: no status codes to read
         return ""
+    t = I18N[lang]
     msg = str(e).lower()
     if any(s in msg for s in ("429", "resource_exhausted", "rate limit", "quota")):
-        return "Anfragelimit erreicht. Gratis-Kontingente sind klein: später nochmal oder anderes Modell."
+        return t["hint_rate"]
     if is_busy(e):
-        return "Das Modell ist gerade überlastet. Versuch es gleich nochmal oder wähle ein anderes."
+        return t["hint_busy"]
     if any(s in msg for s in ("404", "not_found", "not found", "no longer available")):
-        return "Dieses Modell gibt es nicht (mehr). Wähle ein anderes, die Liste prüft das stündlich."
+        return t["hint_404"]
     if any(s in msg for s in ("401", "403", "api key", "api_key", "permission")):
-        return "Der API-Key fehlt oder ist ungültig."
+        return t["hint_auth"]
     if provider == "ollama":
-        return "Läuft die Ollama-App, und ist das Modell installiert (ollama list)?"
+        return t["hint_ollama"]
     return ""
 
 
@@ -821,11 +1047,20 @@ def count_question() -> int:
 st.set_page_config(page_title="Rum-Sommelier", page_icon=str(LOGO_PATH),
                    initial_sidebar_state="collapsed")
 st.markdown(CSS, unsafe_allow_html=True)
+
+if "lang" not in st.session_state:
+    qp_lang = str(st.query_params.get("lang", "")).lower()
+    st.session_state.lang = "en" if qp_lang == "en" else "de"
+lang: str = st.session_state.lang
+T = I18N[lang]
+LABELS = T["labels"]
+EXAMPLES = T["examples"]
+
 HERO_HTML = (
     f'<div class="hero">'
     f'<img src="{LOGO_URI}" alt="Rum-Sommelier">'
     f'<h1>Rum-Sommelier</h1>'
-    f'<p>{SUBTITLE}</p>'
+    f'<p>{T["subtitle"]}</p>'
     f'<div class="hero-divider" aria-hidden="true">'
     f'<span class="hero-divider-line"></span>'
     f'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#F3AE5E" stroke-width="1.4">'
@@ -846,14 +1081,14 @@ SIDEBAR_VIGNETTE_HTML = (
     f'<div class="sidebar-vignette-frame">'
     f'<img src="{SIDEBAR_SCENE_URI}" alt="Rum-Stillleben">'
     f'</div>'
-    f'<p>Tasting Notes · Community-Wissen</p>'
+    f'<p>{T["vignette_caption"]}</p>'
     f'</div>'
 )
 SPLASH_HTML = (
     f'<div class="splash">'
     f'<div class="splash-ring"><img src="{LOGO_URI}" alt="Rum-Sommelier"></div>'
     f'<h1>Rum-Sommelier</h1>'
-    f'<p>Das Glas wird schon mal geschwenkt ...</p>'
+    f'<p>{T["splash_text"]}</p>'
     f'</div>'
 )
 
@@ -862,41 +1097,7 @@ class LimitReached(Exception):
     """The demo's questions for today are used up."""
 
 
-# Rum-related lines shown while the sommelier works (rotated steadily every few seconds).
-THINKING = [
-    "Zuckerrohr ernten ...",
-    "Melasse anrühren ...",
-    "Zuckerrohrsaft pressen ...",
-    "Hefe wecken ...",
-    "Dunder-Pit anwerfen ...",
-    "Kupferbrennblase anheizen ...",
-    "Vorlauf abtrennen ...",
-    "Eichenfässer ausbrennen ...",
-    "Tropische Reifung abwarten ...",
-    "Angel's Share berechnen ...",
-    "Solera-Pyramide durchleuchten ...",
-    "Im Fasskeller stöbern ...",
-    "Fassprobe ziehen ...",
-    "Fassstärke nachmessen ...",
-    "Korken ziehen ...",
-    "Ins Nosing-Glas einschenken ...",
-    "Glas schwenken ...",
-    "Dem Rum Zeit zum Atmen geben ...",
-    "Ester schnüffeln ...",
-    "Nach Funk suchen ...",
-    "High-Ester-Alarm prüfen ...",
-    "Ein paar Tropfen Wasser zugeben ...",
-    "Abgang messen ...",
-    "Tasting-Notes wälzen ...",
-    "RumX-Regale durchkämmen ...",
-    "Schatzkarte entfalten ...",
-    "Shaker polieren ...",
-    "Limetten auspressen ...",
-    "Eiswürfel crashen ...",
-    "Orgeat abschmecken ...",
-    "Sherry im Fass vergessen ...",
-    "Steche C<>H nach ...",
-]
+THINKING = T["thinking"]
 
 
 def _show_thinking(slot, text: str) -> None:
@@ -961,30 +1162,44 @@ if not _warmup_state()["ready"]:
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
+with st.container(key="lang_switch"):
+    if st.button(T["switch_label"], key="lang_toggle", help=T["switch_help"]):
+        new_lang = "en" if lang == "de" else "de"
+        st.session_state.lang = new_lang
+        if new_lang == "en":
+            st.query_params["lang"] = "en"
+        elif "lang" in st.query_params:
+            del st.query_params["lang"]
+        st.rerun()
+
+# Expose active UI language to the static helper script below without recreating its iframe.
+st.markdown(f'<span id="rum-lang-cfg" data-lang="{lang}" style="display:none"></span>',
+            unsafe_allow_html=True)
+
 with st.sidebar:
     st.markdown(SIDEBAR_BRAND_HTML, unsafe_allow_html=True)
-    if st.button("Neuer Chat", icon=":material/add_comment:", width="stretch",
+    if st.button(T["new_chat"], icon=":material/add_comment:", width="stretch",
                  disabled=not st.session_state.messages):
         st.session_state.messages = []
         st.rerun()
 
     st.divider()
-    st.subheader("KI-Modell")
+    st.subheader(T["ai_model"])
     # Ollama only where it runs (on your own computer, not on the hosted demo)
     providers = [p for p in LABELS if p != "ollama" or ollama_models()]
     default = providers.index(config.LLM_PROVIDER) if config.LLM_PROVIDER in providers else 0
-    provider = st.selectbox("Anbieter", providers, index=default, format_func=LABELS.get)
+    provider = st.selectbox(T["provider"], providers, index=default, format_func=LABELS.get)
     api_key = ""
     if provider != "ollama":
         in_env = bool(os.getenv(KEY_ENV[provider]))
-        api_key = st.text_input("API-Key", type="password",
-                                placeholder="leer lassen: hinterlegter Key" if in_env
-                                else f"oder {KEY_ENV[provider]} in .env",
-                                help="Wird nur für diese Sitzung verwendet.")
+        api_key = st.text_input(T["api_key"], type="password",
+                                placeholder=T["api_key_env"] if in_env
+                                else T["api_key_missing"].format(env=KEY_ENV[provider]),
+                                help=T["api_key_help"])
     options, default_model = model_options(provider, api_key)
-    model = st.selectbox("Modell", options, index=default_model, key=f"model_{provider}")
+    model = st.selectbox(T["model"], options, index=default_model, key=f"model_{provider}")
     if provider == "ollama":
-        st.caption("Läuft auf deinem Rechner, kostenlos. Braucht eine laufende Ollama-App.")
+        st.caption(T["ollama_caption"])
     st.markdown(SIDEBAR_VIGNETTE_HTML, unsafe_allow_html=True)
 
 # Helper script (character limit threshold, disclaimer + Easter egg, auto-scroll on send).
@@ -1007,16 +1222,52 @@ win._rumCounterObs = new MutationObserver(win.rumCounter);
 win._rumCounterObs.observe(doc.body, {childList: true, subtree: true, characterData: true});
 win.rumCounter();
 
-const DISCLAIMER_HTML =
-  '<span class="disclaimer-inner">Privates Hobbyprojekt – steht in keiner Verbindung zu ' +
-  '<span class="ee-word ee-active" data-next="Oliver">RumX</span><span class="ee-dot">.</span></span>';
+const EE_COPY = {
+  de: {
+    prefix: "Privates Hobbyprojekt – steht in keiner Verbindung zu ",
+    by: "von",
+    tag: (d) => "100 % Fassstärke · " + d + "× verschachtelt",
+    title: "RumX-Paradoxon ausgelöst!",
+    body: "Du hast <b>RumX von Oliver von RumX</b> bis ans Ende des Horizonts verfolgt. " +
+          "Dafür geht virtuell ein Glas <b>Caroni 1996</b> aufs Haus.",
+    sub: "Das Projekt steht aber weiterhin in keiner Verbindung zu ",
+    btn: "Weitersegeln",
+  },
+  en: {
+    prefix: "Private hobby project – not affiliated with ",
+    by: "by",
+    tag: (d) => "100% Cask Strength · nested " + d + "×",
+    title: "RumX Paradox Triggered!",
+    body: "You followed <b>RumX by Oliver by RumX</b> all the way to the horizon. " +
+          "Have a virtual dram of <b>Caroni 1996</b> on the house.",
+    sub: "Still, this project remains completely unaffiliated with ",
+    btn: "Sail on",
+  },
+};
+const currentLang = () => {
+  const el = doc.getElementById("rum-lang-cfg");
+  return (el && el.dataset.lang === "en") ? "en" : "de";
+};
+const disclaimerInnerHtml = (lg) =>
+  EE_COPY[lg].prefix + '<span class="ee-word ee-active" data-next="Oliver">RumX</span><span class="ee-dot">.</span>';
 const mountDisclaimer = () => {
   const bottom = doc.querySelector('[data-testid="stBottom"]');
-  if (bottom && !bottom.querySelector(".disclaimer")) {
-    const bar = doc.createElement("div");
+  if (!bottom) return;
+  const lg = currentLang();
+  let bar = bottom.querySelector(".disclaimer");
+  if (!bar) {
+    bar = doc.createElement("div");
     bar.className = "disclaimer";
-    bar.innerHTML = DISCLAIMER_HTML;
+    bar.dataset.lang = lg;
+    bar.innerHTML = '<span class="disclaimer-inner">' + disclaimerInnerHtml(lg) + '</span>';
     bottom.appendChild(bar);
+  } else if (bar.dataset.lang !== lg) {
+    bar.dataset.lang = lg;
+    const inner = bar.querySelector(".disclaimer-inner");
+    if (inner) {
+      inner.style.transform = "";
+      inner.innerHTML = disclaimerInnerHtml(lg);
+    }
   }
 };
 if (win._rumDisclaimerObs) win._rumDisclaimerObs.disconnect();
@@ -1140,13 +1391,15 @@ win._rumEE = (ev) => {
   const dot = inner && inner.querySelector(".ee-dot");
   if (!bar || !inner || !dot) return;
 
+  const lg = currentLang();
+  const copy = EE_COPY[lg];
   const next = word.dataset.next || "Oliver";
   const after = next === "Oliver" ? "RumX" : "Oliver";
   word.classList.remove("ee-active");
 
   const chunk = doc.createElement("span");
   chunk.className = "ee-pop";
-  chunk.innerHTML = '&nbsp;von <span class="ee-word ee-active" data-next="' + after + '">' + next + '</span>';
+  chunk.innerHTML = '&nbsp;' + copy.by + ' <span class="ee-word ee-active" data-next="' + after + '">' + next + '</span>';
   inner.insertBefore(chunk, dot);
 
   const depth = inner.querySelectorAll(".ee-word").length - 1;
@@ -1191,13 +1444,12 @@ win._rumEE = (ev) => {
     card.className = "ee-card";
     card.innerHTML =
       (logoSrc ? '<img src="' + logoSrc + '" alt="Rum-Sommelier">' : '') +
-      '<div class="ee-tag">100 % Fassstärke · ' + depth + '× verschachtelt</div>' +
-      '<h2>RumX-Paradoxon ausgelöst!</h2>' +
-      '<p>Du hast <b>RumX von Oliver von RumX</b> bis ans Ende des Horizonts verfolgt. ' +
-      'Dafür geht virtuell ein Glas <b>Caroni 1996</b> aufs Haus.</p>' +
-      '<p class="ee-sub">Das Projekt steht aber weiterhin in keiner Verbindung zu ' +
+      '<div class="ee-tag">' + copy.tag(depth) + '</div>' +
+      '<h2>' + copy.title + '</h2>' +
+      '<p>' + copy.body + '</p>' +
+      '<p class="ee-sub">' + copy.sub +
       '<span class="ee-word2 ee-active" data-next="Oliver">RumX</span><span class="ee-dot2">.</span></p>' +
-      '<button class="ee-btn" type="button">Weitersegeln</button>';
+      '<button class="ee-btn" type="button">' + copy.btn + '</button>';
     backdrop.appendChild(card);
     doc.body.appendChild(backdrop);
     win.requestAnimationFrame(() => backdrop.classList.add("ee-show"));
@@ -1280,8 +1532,7 @@ win._rumEE = (ev) => {
       setTimeout(() => backdrop.remove(), 300);
       inner.style.color = "";
       inner.style.transform = "";
-      inner.innerHTML = 'Privates Hobbyprojekt – steht in keiner Verbindung zu ' +
-        '<span class="ee-word ee-active" data-next="Oliver">RumX</span><span class="ee-dot">.</span>';
+      inner.innerHTML = disclaimerInnerHtml(currentLang());
     };
     backdrop.addEventListener("click", (e) => {
       const w2 = e.target && e.target.closest && e.target.closest(".ee-word2.ee-active");
@@ -1294,7 +1545,7 @@ win._rumEE = (ev) => {
         w2.classList.remove("ee-active");
         const c2 = doc.createElement("span");
         c2.className = "ee-pop";
-        c2.innerHTML = '&nbsp;von <span class="ee-word2 ee-active" data-next="' + a2 + '">' + n2 + '</span>';
+        c2.innerHTML = '&nbsp;' + copy.by + ' <span class="ee-word2 ee-active" data-next="' + a2 + '">' + n2 + '</span>';
         sub.insertBefore(c2, dot2);
         const d2 = sub.querySelectorAll(".ee-word2").length - 1;
         if (d2 >= 4) {
@@ -1320,7 +1571,7 @@ for msg in st.session_state.messages:
         if msg.get("error"):
             st.error(msg["content"])
             if msg.get("detail"):  # only with SHOW_ERRORS=1, see top
-                with st.expander("Technische Details"):
+                with st.expander(T["tech_details"]):
                     st.caption(msg["detail"])
         else:
             st.markdown(render(msg["content"], msg.get("sources")))
@@ -1328,18 +1579,18 @@ for msg in st.session_state.messages:
                 st.caption(msg["note"])
         if msg.get("sources"):
             try:
-                show_sources(msg["sources"], msg["content"])
+                show_sources(msg["sources"], msg["content"], lang=lang)
             except Exception:  # e.g. a source from before an update: the answer still shows
                 pass
 
 # The hint fits the first question only; later ones answer the conversation.
-question = st.chat_input("" if st.session_state.messages else
-                         "Was magst du? Aromen, Anlass, Budget ...", max_chars=MAX_QUESTION)
+question = st.chat_input("" if st.session_state.messages else T["chat_placeholder"],
+                         max_chars=MAX_QUESTION)
 examples = st.empty()
 if not st.session_state.messages and not question:
     with examples.container():
         st.markdown(HERO_HTML, unsafe_allow_html=True)
-        st.markdown('<p class="examples-label">Wonach steht dir der Sinn?</p>',
+        st.markdown(f'<p class="examples-label">{T["examples_label"]}</p>',
                     unsafe_allow_html=True)
         with st.container(key="examples"):
             for col, example in zip(st.columns(len(EXAMPLES), gap="small"), EXAMPLES):
@@ -1395,29 +1646,27 @@ if question:
                 except Exception as e:
                     if not (is_busy(e) and i + 1 < len(tries)):
                         raise
-                    _show_thinking(thinking, f"Ein Modell ist überlastet, frage {tries[i + 1][0][1]} ...")
+                    _show_thinking(thinking, T["busy_retry"].format(model=tries[i + 1][0][1]))
         except Exception as e:  # e.g. Ollama not running, wrong key, unknown model name
             thinking.empty()
             if not isinstance(e, LimitReached):
                 log.error("Question failed: %s", question, exc_info=e)
             st.session_state.messages[-1]["failed"] = True
-            text = (f"Für heute sind die {DAILY_LIMIT} Fragen der Demo aufgebraucht. Morgen geht's "
-                    "weiter, oder trag links einen eigenen API-Key ein."
+            text = (T["err_limit"].format(limit=DAILY_LIMIT)
                     if isinstance(e, LimitReached)
-                    else "Bei der Suche in den Rums ist etwas schiefgegangen. Versuch es "
-                    "nochmal oder frag etwas anders." if is_database_error(e)
+                    else T["err_db"] if is_database_error(e)
                     # the model hit its length limit (see setup.make_llm): rare, retrying helps
-                    else "Mitten im Logbuch-Eintrag ist mir die Tinte ausgegangen, die Antwort "
-                    "wurde zu lang. Frag gern nochmal, vielleicht etwas enger gefasst."
+                    else T["err_max_tokens"]
                     if "max_tokens" in str(e).lower()
-                    else f"{LABELS[provider]} hat nicht geantwortet. {error_hint(e, provider)}")
+                    else T["err_no_reply"].format(provider=LABELS[provider],
+                                                  hint=error_hint(e, provider, lang=lang)))
             st.session_state.messages.append({
                 "role": "assistant", "error": True, "content": text,
                 "detail": str(e)[:500] if SHOW_ERRORS and not isinstance(e, LimitReached)
                 else ""})
         else:
             thinking.empty()
-            note = (f"{model} war überlastet, geantwortet hat {LABELS[prov]} ({current})."
+            note = (T["fallback_note"].format(model=model, provider=LABELS[prov], current=current)
                     if (prov, current) != (provider, model) else None)
             st.session_state.messages.append({"role": "assistant", "content": answer,
                                               "sources": sources, "note": note,
