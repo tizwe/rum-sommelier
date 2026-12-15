@@ -1331,12 +1331,9 @@ with st.container(key="lang_switch"):
             del st.query_params["lang"]
         st.rerun()
 
-# Expose active UI language and message count to the static helper script below without recreating its iframe.
-st.markdown(
-    f'<span id="rum-lang-cfg" data-lang="{lang}" '
-    f'data-msgs="{len(st.session_state.messages)}" style="display:none"></span>',
-    unsafe_allow_html=True,
-)
+# Expose active UI language to the static helper script below without recreating its iframe.
+st.markdown(f'<span id="rum-lang-cfg" data-lang="{lang}" style="display:none"></span>',
+            unsafe_allow_html=True)
 
 with st.sidebar:
     st.markdown(SIDEBAR_BRAND_HTML, unsafe_allow_html=True)
@@ -1450,21 +1447,8 @@ const findScroller = () => {
   }
   return doc.getElementById("stMain") || doc.scrollingElement;
 };
-const currentMsgCount = () => {
-  const el = doc.getElementById("rum-lang-cfg");
-  return el ? Number(el.dataset.msgs || 0) : 0;
-};
 let scrollRaf = 0;
 let scrollTimer = 0;
-let answerTimers = [];
-let snapRaf = 0;
-const clearAnswerTimers = () => {
-  while (answerTimers.length) win.clearTimeout(answerTimers.pop());
-  if (snapRaf) {
-    win.cancelAnimationFrame(snapRaf);
-    snapRaf = 0;
-  }
-};
 const scrollDown = () => {
   if (scrollRaf) win.cancelAnimationFrame(scrollRaf);
   scrollRaf = win.requestAnimationFrame(() => {
@@ -1490,24 +1474,10 @@ const scrollToAnswerStart = () => {
   const topPad = 56;
   if (msgRect.top < scrollerRect.top + topPad) {
     const target = Math.max(0, scroller.scrollTop + (msgRect.top - scrollerRect.top) - topPad);
-    scroller.scrollTop = target;
-  }
-};
-const scheduleAnswerSnap = (durationMs) => {
-  win._rumWantScroll = 0;
-  win._rumSnapAnswerUntil = Math.max(win._rumSnapAnswerUntil || 0, Date.now() + durationMs);
-  clearAnswerTimers();
-  scrollToAnswerStart();
-  for (const ms of [40, 120, 260, 500, 900, 1350]) {
-    if (ms <= durationMs) {
-      answerTimers.push(win.setTimeout(scrollToAnswerStart, ms));
-    }
+    scroller.scrollTo({ top: target, behavior: "smooth" });
   }
 };
 const triggerScrollOnSend = () => {
-  clearAnswerTimers();
-  win._rumAnswerActive = true;
-  win._rumSnapAnswerUntil = 0;
   win._rumWantScroll = Date.now() + 2500;
   scrollDown();
 };
@@ -1516,31 +1486,15 @@ if (win._rumUserScroll) {
   doc.removeEventListener("touchstart", win._rumUserScroll, true);
   doc.removeEventListener("pointerdown", win._rumUserScroll, true);
 }
-win._rumUserScroll = (ev) => {
-  // Don't cancel answer tracking when clicking the chat input or submit button itself.
-  if (ev.type === "pointerdown" && ev.target && ev.target.closest &&
-      ev.target.closest('[data-testid="stChatInput"]')) {
-    return;
-  }
+if (win._rumScrollGuard) {
+  doc.removeEventListener("scroll", win._rumScrollGuard, true);
+  win._rumScrollGuard = null;
+}
+win._rumUserScroll = () => {
   win._rumWantScroll = 0;
-  win._rumAnswerActive = false;
-  win._rumSnapAnswerUntil = 0;
-  clearAnswerTimers();
 };
 doc.addEventListener("wheel", win._rumUserScroll, { capture: true, passive: true });
 doc.addEventListener("touchstart", win._rumUserScroll, { capture: true, passive: true });
-doc.addEventListener("pointerdown", win._rumUserScroll, { capture: true, passive: true });
-
-if (win._rumScrollGuard) {
-  doc.removeEventListener("scroll", win._rumScrollGuard, true);
-}
-win._rumScrollGuard = () => {
-  if (doc.querySelector(".thinking")) return;
-  if (win._rumAnswerActive || Date.now() <= (win._rumSnapAnswerUntil || 0)) {
-    scrollToAnswerStart();
-  }
-};
-doc.addEventListener("scroll", win._rumScrollGuard, { capture: true, passive: true });
 
 if (win._rumSubmitKey) doc.removeEventListener("keydown", win._rumSubmitKey, true);
 win._rumSubmitKey = (ev) => {
@@ -1559,61 +1513,23 @@ doc.addEventListener("click", win._rumSubmitClick, true);
 
 if (win._rumScrollObs) win._rumScrollObs.disconnect();
 win._rumDomMsgs = doc.querySelectorAll('[data-testid="stChatMessage"]').length;
-win._rumSavedMsgs = currentMsgCount();
 win._rumWasThinking = Boolean(doc.querySelector(".thinking"));
-win._rumAnswerActive = Boolean(win._rumWasThinking);
 win._rumScrollObs = new MutationObserver(() => {
   const count = doc.querySelectorAll('[data-testid="stChatMessage"]').length;
-  const saved = currentMsgCount();
   const thinkingNow = Boolean(doc.querySelector(".thinking"));
-  const savedIncreased = saved > (win._rumSavedMsgs || 0);
   if (thinkingNow && (!win._rumWasThinking || count > (win._rumDomMsgs || 0))) {
     // New question sent (thinking spinner just appeared): scroll down to it.
-    clearAnswerTimers();
-    win._rumAnswerActive = true;
-    win._rumSnapAnswerUntil = 0;
     win._rumWantScroll = Math.max(win._rumWantScroll || 0, Date.now() + 1200);
     scrollDown();
-  } else if (savedIncreased) {
-    // Final answer + sources just mounted after st.rerun(): hold the start of the answer
-    // against Streamlit's sticky-scroll-to-bottom container, then release tracking.
-    if (win._rumAnswerActive || win._rumWasThinking || Date.now() <= (win._rumSnapAnswerUntil || 0)) {
-      scheduleAnswerSnap(1600);
-    }
-    win._rumAnswerActive = false;
   } else if (win._rumWasThinking && !thinkingNow && count > 0) {
-    // Streamed text just replaced the thinking spinner: keep the start of the answer in view
-    // for the entire streaming phase until the rerun finishes.
+    // Answer just started: align to its start once and stop forcing scroll.
     win._rumWantScroll = 0;
-    win._rumAnswerActive = true;
-    scheduleAnswerSnap(1500);
-  } else if (saved < (win._rumSavedMsgs || 0)) {
-    // Chat was cleared ("Neuer Chat").
-    win._rumAnswerActive = false;
-    win._rumSnapAnswerUntil = 0;
-    clearAnswerTimers();
-  } else if (!thinkingNow && (win._rumAnswerActive || Date.now() <= (win._rumSnapAnswerUntil || 0))) {
-    if (!snapRaf) {
-      snapRaf = win.requestAnimationFrame(() => {
-        snapRaf = 0;
-        if (!doc.querySelector(".thinking") &&
-            (win._rumAnswerActive || Date.now() <= (win._rumSnapAnswerUntil || 0))) {
-          scrollToAnswerStart();
-        }
-      });
-    }
+    win.requestAnimationFrame(scrollToAnswerStart);
   }
   win._rumDomMsgs = count;
-  win._rumSavedMsgs = saved;
   win._rumWasThinking = thinkingNow;
 });
-win._rumScrollObs.observe(doc.getElementById("stMain") || doc.body, {
-  childList: true,
-  subtree: true,
-  characterData: true,
-  attributes: true,
-  attributeFilter: ["data-msgs"],
-});
+win._rumScrollObs.observe(doc.getElementById("stMain") || doc.body, {childList: true, subtree: true});
 
 if (win._rumEE) doc.removeEventListener("click", win._rumEE);
 win._rumEE = (ev) => {
