@@ -5,7 +5,7 @@ on what the [RumX](https://www.rumx.com) community wrote: about 10,000 rum profi
 member reviews, and threads from the RumX forum. Under the hood it is a retrieval-augmented
 generation (RAG) pipeline on LlamaIndex and pgvector.
 
-**Live demo:** https://rum-sommelier.streamlit.app (German UI; if nobody used it for a
+**Live demo:** https://rum-sommelier.streamlit.app (German/English UI; if nobody used it for a
 while, Streamlit has to wake it up first)
 
 Example questions:
@@ -143,3 +143,4 @@ RumX's `robots.txt` allows.
 
 LlamaIndex, PostgreSQL with pgvector (hybrid search), `intfloat/multilingual-e5-small`
 embeddings, Streamlit. Hosted on Streamlit Community Cloud with a Neon Postgres database.
+Built with Claude (backend & RAG pipeline) and Google Antigravity (frontend & UI design).
