@@ -991,9 +991,10 @@ class Sommelier:
                          if wishes.unhandled else ""),
                       language=language,
                       today=date.today().strftime("%d %B %Y"),
-                      # a general question needs less room, six rums need more; enough
-                      # to leave room for practical hints
-                      words=150 if wishes.intent == "question" else max(225, 52 * len(picked)),
+                      # 225 lets a general question cover several countries or styles (150
+                      # left Barbados out of an overview); a recommendation spends part of
+                      # its room on names and prices, and six rums need more
+                      words=225 if wishes.intent == "question" else max(250, 57 * len(picked)),
                       query_str=question)  # the answer uses the original question
         answer = _complete(llm, PROMPT, **fields)
         if language == "German" and not looks_german(answer):
