@@ -54,9 +54,9 @@ I18N: dict[str, dict] = {
         "subtitle": "Empfehlungen aus Community-Tasting-Notes von RumX.",
         "examples_label": "Wonach steht dir der Sinn?",
         "examples": [
-            "Süß und weich für Einsteiger, um die 30 €",
-            "Funky Jamaica-Rum für einen Mai Tai",
-            "Was halten Kenner vom Don Papa?",
+            "Welches Land schmeckt am meisten nach Bleistift?",
+            "Was hat bei den RumX Awards bis 50 € gewonnen?",
+            "Was sagt die Community zum Don Papa?",
         ],
         "chat_placeholder": "Was magst du? Aromen, Anlass, Budget ...",
         "new_chat": "Neuer Chat",
@@ -136,9 +136,9 @@ I18N: dict[str, dict] = {
         "subtitle": "Recommendations from RumX community tasting notes.",
         "examples_label": "What are you in the mood for?",
         "examples": [
-            "Sweet and smooth for beginners, around €30",
-            "Funky Jamaican rum for a Mai Tai",
-            "What do connoisseurs think of Don Papa?",
+            "Which country tastes most of pencil shavings?",
+            "Which rums up to €50 won at the RumX Awards?",
+            "What does the community say about Don Papa?",
         ],
         "chat_placeholder": "What do you like? Flavors, occasion, budget ...",
         "new_chat": "New chat",
@@ -990,10 +990,13 @@ def streamed(text: str, names: dict[str, tuple[str, str]] | None = None) -> str:
     finished answer), an unfinished "[RX1" held back."""
     if text.rfind("[") > text.rfind("]"):
         text = text[:text.rfind("[")]
-    if names:
+    if names:  # only looks: a slip here must not cost the answer, the final one links too
         from rumrag.sommelier import bold_names
-        text = _link_names(bold_names(text, {ref: name for ref, (name, _) in names.items()}),
-                           names)
+        try:
+            text = _link_names(bold_names(text, {ref: name for ref, (name, _) in names.items()}),
+                               names)
+        except Exception:
+            log.exception("live links failed")
     order = numbers(re.sub(r"\[RX\d+\]", "", text))
     return CITATION.sub(lambda m: "\u2009".join(
         str(order[ref]).translate(SUPERSCRIPT) for ref in

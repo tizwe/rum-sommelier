@@ -221,7 +221,8 @@ def _name_runs(text: str, name: str) -> list[tuple[int, int]]:
         if not any(not w.group().isdigit() and w.group().lower() not in _GENERIC for w in r):
             continue
         start, end = r[0].start(), r[-1].end()
-        if text[end:end + 1] in ".%" and re.search(
+        # ("" is "in" every string: a name at the very end of the text, as in a live answer)
+        if text[end:end + 1] in (".", "%") and re.search(
                 rf"\b{re.escape(r[-1].group())}{re.escape(text[end])}", name, re.I):
             end += 1  # "O.F.T.D.", "Overproof 73%": the dot or % belongs to the name
         for opening, closing in (("(", ")"), ("„", "“")):
