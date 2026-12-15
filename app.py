@@ -273,7 +273,7 @@ button[data-testid="stExpandSidebarButton"],
 [data-testid="stExpandSidebarButton"] button {{
     background: rgba(246, 241, 232, 0.075) !important;
     backdrop-filter: blur(4px);
-    transform: translateY(-3px);
+    transform: translateY(7px);
 }}
 button[data-testid="stExpandSidebarButton"]:hover,
 [data-testid="stExpandSidebarButton"] button:hover,
@@ -284,7 +284,7 @@ button[data-testid="stSidebarCollapseButton"]:hover,
 /* Subtle top-right DE/EN toggle aligned with the left sidebar button */
 .st-key-lang_switch {{
     position: fixed !important;
-    top: 0.38rem;
+    top: 1.0rem;
     right: 1rem;
     width: auto !important;
     z-index: 999991;
