@@ -903,12 +903,23 @@ img[data-testid="stChatMessageAvatarImage"] {{
 .splash h1 {{ font-size: 2.35rem; font-weight: 600; margin: 0 0 0.5rem; color: #F6F1E8; }}
 .splash p {{ font-size: 0.96rem; color: #F3AE5E; margin: 0; }}
 
-/* citation numbers in answers (the only links with a tooltip title) */
+/* citation links in answers (rum names and superscript numbers, both carry a tooltip title) */
 [data-testid="stChatMessage"] a[title] {{
-    color: #F3AE5E !important;
+    color: #F5D598 !important;
     text-decoration: none;
     font-weight: 600;
     padding: 0 1px;
+    transition: color 0.16s ease;
+}}
+[data-testid="stChatMessage"] a[title] strong,
+[data-testid="stChatMessage"] a[title] em {{
+    color: inherit !important;
+}}
+[data-testid="stChatMessage"] a[title]:hover {{
+    color: #FFD996 !important;
+    text-decoration: underline;
+    text-decoration-color: rgba(255, 217, 150, 0.55);
+    text-underline-offset: 3px;
 }}
 /* the frame that holds the helper script and language marker take no room */
 [data-testid="stElementContainer"]:has([data-testid="stIFrame"]),
