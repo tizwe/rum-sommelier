@@ -947,6 +947,17 @@ def render(answer: str, sources) -> str:
     return CITATION.sub(link, answer.replace("$", "\\$"))  # "$" would start a formula
 
 
+def streamed(text: str) -> str:
+    """An answer while the model is still writing it: ids as plain small numbers (the links
+    need the sources, which come with the finished answer), an unfinished "[RX1" held back."""
+    if text.rfind("[") > text.rfind("]"):
+        text = text[:text.rfind("[")]
+    order = numbers(text)
+    return CITATION.sub(lambda m: "\u2009".join(
+        str(order[ref.strip()]).translate(SUPERSCRIPT) for ref in m.group(1).split(",")),
+        text.replace("$", "\\$"))
+
+
 def _source_row_html(s, idx: int | None = None, lang: str = "de") -> str:
     t = I18N[lang]
     idx_html = f'<span class="sources-idx">{idx}</span>' if idx is not None else ""
@@ -1132,9 +1143,12 @@ def _show_thinking(slot, text: str) -> None:
     )
 
 
-def _run_with_ticker(fn, slot, phrases: list[str], interval: float = 3.7):
-    """Run fn() in a worker thread while rotating phrases at a steady cadence."""
+def _run_with_ticker(fn, slot, phrases: list[str], interval: float = 3.7,
+                     live: dict | None = None):
+    """Run fn() in a worker thread while rotating phrases at a steady cadence. live: once
+    live["text"] holds the start of the answer, it is shown instead of the phrases."""
     result, error = [], []
+    shown = ""  # the part of live["text"] on screen
 
     def worker() -> None:
         try:
@@ -1145,9 +1159,17 @@ def _run_with_ticker(fn, slot, phrases: list[str], interval: float = 3.7):
     thread = threading.Thread(target=worker, daemon=True)
     thread.start()
     idx, last = 0, time.monotonic()
-    while thread.is_alive():
-        thread.join(timeout=0.25)
-        if thread.is_alive() and time.monotonic() - last >= interval:
+    while thread.is_alive() or (live and not error and len(shown) < len(live["text"])):
+        thread.join(timeout=0.05)
+        text = live.get("text", "") if live else ""
+        if not text.startswith(shown):  # written again from the start (see Sommelier.ask)
+            shown = ""
+        if len(text) > len(shown):
+            # The model sends a few words at a time; letting them appear a few letters at a
+            # time reads smoothly, and a larger backlog is caught up faster.
+            shown = text[:len(shown) + max(3, (len(text) - len(shown)) // 6)]
+            slot.markdown(streamed(shown))
+        elif thread.is_alive() and not text and time.monotonic() - last >= interval:
             idx = (idx + 1) % len(phrases)
             _show_thinking(slot, phrases[idx])
             last = time.monotonic()
@@ -1674,11 +1696,13 @@ if question:
                     llm = (make_llm(prov, current, api_key) if api_key
                            else owner_llm(prov, current))
                     understand_llm = owner_llm(*first) if first else None
+                    live = {"text": ""}  # the answer so far, written by the worker thread
                     answer, sources = _run_with_ticker(
                         lambda: client.ask(question, history=history, llm=llm,
                                            previous=previous, understood=understood,
-                                           understand_llm=understand_llm),
-                        thinking, phrases)
+                                           understand_llm=understand_llm,
+                                           on_text=lambda text: live.update(text=text)),
+                        thinking, phrases, live=live)
                     break
                 except Exception as e:
                     if not (is_busy(e) and i + 1 < len(tries)):
@@ -1702,7 +1726,9 @@ if question:
                 "detail": str(e)[:500] if SHOW_ERRORS and not isinstance(e, LimitReached)
                 else ""})
         else:
-            thinking.empty()
+            # the finished answer in place of the streamed one: the rerun below then draws
+            # the same text, instead of a blank moment and the answer appearing again
+            thinking.markdown(render(answer, sources))
             note = (T["fallback_note"].format(model=model, provider=LABELS[prov], current=current)
                     if (prov, current) != (provider, model) else None)
             st.session_state.messages.append({"role": "assistant", "content": answer,

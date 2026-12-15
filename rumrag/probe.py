@@ -111,7 +111,8 @@ def _retry(call):
             time.sleep(wait)
 
 
-STEPS = {"understand": "Verstehen", "search": "Suche", "answer": "Antwort"}
+STEPS = {"understand": "Verstehen", "search": "Suche", "context": "Kontext",
+         "answer": "Antwort"}
 
 
 def _timing(timing: dict[str, tuple[float, int]]) -> str:

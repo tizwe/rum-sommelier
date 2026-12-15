@@ -13,7 +13,6 @@ import functools
 import json
 import logging
 import time
-import unicodedata
 from nltk.stem.snowball import SnowballStemmer
 import re
 from collections.abc import Callable
@@ -136,12 +135,6 @@ OFF_TOPIC = PromptTemplate(
 
 
 _ID = r"(?:RX|F)?\s?\d+"
-
-
-def foreign_letters(text: str) -> bool:
-    """Whether the text has letters outside the Latin script (Bengali, Cyrillic, CJK ...)."""
-    return any(ch.isalpha() and not unicodedata.name(ch, "").startswith("LATIN")
-               for ch in text)
 
 
 def fix_citations(answer: str, refs: set[str]) -> str:
@@ -636,18 +629,26 @@ def _stop_reason(raw) -> str:
     return str(get(choices[0], "finish_reason") or "") if choices else ""
 
 
-def _complete(llm: LLM, prompt: PromptTemplate, **kwargs) -> str:
+def _complete(llm: LLM, prompt: PromptTemplate, stream: Callable[[str], None] | None = None,
+              **kwargs) -> str:
     """llm.predict, but a reply cut off at the length limit counts as an error. Anthropic,
     OpenAI and Ollama return the half sentence without complaint (Ollama when its context
     window is full: prompt, thinking and answer share it), and the app would show it as if
-    it were the answer, or show nothing at all."""
-    if llm.metadata.is_chat_model:  # all providers here; a plain completion model in tests
+    it were the answer, or show nothing at all.
+    stream: called with the answer so far each time a piece arrives (the app shows it while
+    the model is still writing)."""
+    if llm.metadata.is_chat_model and stream:
+        answer, reply = "", None
+        for reply in llm.stream_chat(prompt.format_messages(llm=llm, **kwargs)):
+            answer += reply.delta or ""
+            stream(answer)
+    elif llm.metadata.is_chat_model:  # all providers here; a plain completion model in tests
         reply = llm.chat(prompt.format_messages(llm=llm, **kwargs))
         answer = reply.message.content or ""
     else:
         reply = llm.complete(prompt.format(llm=llm, **kwargs), formatted=True)
         answer = reply.text or ""
-    reason = _stop_reason(reply.raw)
+    reason = _stop_reason(reply.raw) if reply else ""
     if reason.lower().endswith(("max_tokens", "length")) or not answer.strip():
         raise AnswerCutShort(f"answer cut short (max_tokens), stop reason {reason or 'none'}, "
                              f"{len(answer)} characters")
@@ -833,7 +834,8 @@ class Sommelier:
             llm: LLM | None = None,
             progress: Callable[[str], None] | None = None, previous: dict | None = None,
             understood: dict | None = None,
-            understand_llm: LLM | None = None) -> tuple[str, list[Source]]:
+            understand_llm: LLM | None = None,
+            on_text: Callable[[str], None] | None = None) -> tuple[str, list[Source]]:
         """history: the conversation so far as (role, text) pairs, role "user" or "assistant".
         previous: the wishes behind the last answer, as `understood` returned them then, so a
         follow-up ("zu teuer", "und stärker?") keeps the budget, the use and the rest.
@@ -848,8 +850,10 @@ class Sommelier:
         llm: which model writes the answer; default is the configured one (see config.py).
         The app and the probe always pass one, so a missing key for the configured provider
         only matters when it is really used.
-        progress: called with "understand", "search" and "answer" as each step starts (see
-        _timed, which always passes one)."""
+        progress: called with "understand", "search", "context" and "answer" as each step
+        starts (see _timed, which always passes one).
+        on_text: called with the answer so far while the model writes it, raw (ids not yet
+        checked); a second try (see below) starts again from the beginning."""
         step = progress
         if llm is None:
             self._llm = self._llm or make_llm()
@@ -975,6 +979,7 @@ class Sommelier:
             step_up = step_up if step_up not in picked else None
         self.last_step_up = step_up
 
+        step("context")
         nodes: list[NodeWithScore] = []
         for ref in picked + ([step_up] if step_up else []):
             # Stage 2: profile (facts + RumX summary) and the best-fitting reviews of this rum
@@ -1058,21 +1063,15 @@ class Sommelier:
                       # its room on names and prices, and six rums need more
                       words=225 if wishes.intent == "question" else max(250, 57 * len(picked)),
                       query_str=question)  # the answer uses the original question
-        answer = _complete(llm, PROMPT, **fields)
+        answer = _complete(llm, PROMPT, on_text, **fields)
         if language == "German" and not looks_german(answer):
             # The notes are English, and small models now and then answer a German question
             # in English despite "Answer in German". Asked again with the reason spelled
             # out, they keep to German.
             log.warning("German question answered in another language, asking again")
             _fired("answer_language_retry")
-            answer = _complete(llm, PROMPT, **{**fields, "language": (
+            answer = _complete(llm, PROMPT, on_text, **{**fields, "language": (
                 "German (the RumX data is in English, but the whole answer must be German)")})
-        elif foreign_letters(answer) and not foreign_letters(question):
-            # Small models sometimes slip into another script mid-word ("Kসহfeenoten").
-            # The answer can't be repaired, so it is written once more.
-            log.warning("answer contains letters of another script, asking again")
-            _fired("foreign_letters_retry")
-            answer = _complete(llm, PROMPT, **fields)
         fixed = fix_citations(answer, {n.node.metadata["ref"] for n in nodes})
         if fixed != answer:
             _fired("citations_fixed")

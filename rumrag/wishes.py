@@ -33,7 +33,9 @@ UNDERSTAND = PromptTemplate(
     "\"und sonst?\", \"zu teuer\", \"und etwas stärker?\", \"ohne Zucker?\"), start from "
     "those wishes: keep every field the new message does not change and change only what "
     "it changes or adds. If it starts a new request (new_request), ignore them.\n\n"
-    "Reply with one JSON object only, no other text:\n"
+    "Reply with one JSON object only, no other text. Always give intent, language and "
+    "query; leave out every other field that keeps the value shown here (a missing field "
+    "means that value):\n"
     '{"new_request": false, "intent": "recommend", "language": "German", "query": "...", "names": [], '
     '"reference": [], "dislike": "", "rums": [], '
     '"max_price": null, "min_price": null, "around_price": null, "price": null, "rating": null, "min_rating": null, "min_abv": null, "max_abv": null, '
