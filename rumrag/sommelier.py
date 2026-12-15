@@ -241,8 +241,9 @@ _BARE = {"rum", "rums", "rhum", "ron", "good", "great", "nice", "fine", "best", 
          "some", "any", "a", "an", "the", "for", "me", "please", "bottle", "one", "what",
          "which", "to", "buy", "try", "drink"}
 
+# not "an": in German it ends sentences ("bietet sich an [RX71].")
 _ARTICLES = {"der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem",
-             "eines", "the", "a", "an"}
+             "eines", "the", "a"}
 _JOINERS = {"und", "aber", "oder", "sowie", "doch", "während", "and", "but", "or", "while"}
 
 
@@ -308,7 +309,8 @@ def place_citations(answer: str, names: dict[str, str]) -> str:
         next_word = after.group(1) if after else ""
         prev_word = (re.findall(r"\w+", before_text) or [""])[-1].lower()
         inside = [r for r in runs if r[0] < at < r[1]]
-        stuck = [r for r in runs if r[1] == len(text[:at].rstrip())]
+        # right after the name, also behind Markdown emphasis ("**Stroh 80** [RX1570]")
+        stuck = [r for r in runs if r[1] == len(re.sub(r"[\s*_]+$", "", text[:at]))]
         following = [r for r in runs if r[0] == at + len(text[at:]) - len(text[at:].lstrip())]
         here = [r for r in runs if start <= r[0] < end]
         before = [r for r in runs if r[1] <= at]
@@ -319,8 +321,8 @@ def place_citations(answer: str, names: dict[str, str]) -> str:
                        and not here))
         if inside:  # "Chairman's Selection [RX15187] (Cigar Shops) 2010": after all of it
             answer = put(inside[0][1])
-        elif stuck:  # right after the name already
-            answer = put(stuck[0][1])
+        elif stuck:  # right after the name already (and its closing "**")
+            answer = put(len(text[:at].rstrip()))
         elif following and (as_name or new_sentence):  # "passt der [RX1570] Stroh 80"
             answer = put(following[0][1])
         elif as_name:  # used as the name itself: put the name in
