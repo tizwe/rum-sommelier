@@ -337,6 +337,28 @@ def place_citations(answer: str, names: dict[str, str]) -> str:
     return re.sub(r" {2,}", " ", answer)
 
 
+def bold_names(answer: str, names: dict[str, str]) -> str:
+    """The name in front of each rum's first citation in bold, which the app shows in gold.
+    Models bold names in some answers and not in others, so the same rum looked
+    highlighted in one answer and plain in the next. Run after place_citations, which puts
+    each id right behind its name."""
+    for ref, name in names.items():
+        m = re.search(rf"\[{ref}\](?!\()", answer)
+        if not m:
+            continue
+        before = answer[:m.start()].rstrip()
+        if before.endswith(("*", "_")):  # already emphasised by the model
+            continue
+        runs = [r for r in _name_runs(answer, name) if r[1] == len(before)]
+        if not runs:  # a footnote to a sentence, not after a name
+            continue
+        start = min(r[0] for r in runs)
+        if before[:start].count("**") % 2:  # inside a bold stretch already
+            continue
+        answer = answer[:start] + "**" + before[start:] + "**" + answer[len(before):]
+    return answer
+
+
 @dataclass
 class Source:
     kind: str       # "rum" or "forum"
@@ -1123,6 +1145,8 @@ class Sommelier:
                                          for n in nodes if n.node.metadata["kind"] == "rum"})
         if answer != fixed:
             _fired("citations_placed")
+        answer = bold_names(answer, {n.node.metadata["ref"]: n.node.metadata["name"]
+                                     for n in nodes if n.node.metadata["kind"] == "rum"})
         cited = set(re.findall(r"\b(?:RX|F)\d+\b", answer))
         seen, sources = set(), []
         for n in nodes:
