@@ -95,13 +95,16 @@ def numbers(r: dict) -> dict:
             "spirit_drink": int(p.get("EU spirit-drinks classification")
                                 == "Spirit drink on a rum base"),
             "spiced": int("Spiced rum" in style),
+            "distillery": r.get("distillery") or "",  # to count tasting notes by distillery
             **split(r.get("reviews") or [])}
 
 
 SPLIT = ["experts", "experts_n", "beginners", "beginners_n"]
-NUMBERS = ["abv", "age", "ratings", "material", "sugar", "spirit_drink", "spiced", *SPLIT]
+NUMBERS = ["abv", "age", "ratings", "material", "sugar", "spirit_drink", "spiced",
+           "distillery", *SPLIT]
 # the context heading puts these in words (see sommelier._context)
-HIDDEN_FROM_LLM = ["age", "ratings", "material", "sugar", "spirit_drink", "spiced", *SPLIT]
+HIDDEN_FROM_LLM = ["age", "ratings", "material", "sugar", "spirit_drink", "spiced",
+                   "distillery", *SPLIT]
 
 
 def rum_documents(r: dict) -> list[Document]:

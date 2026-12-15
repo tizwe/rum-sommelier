@@ -9,8 +9,10 @@
 
 Related forum threads come on top, then the LLM writes a recommendation that cites its sources.
 """
+import functools
 import json
 import logging
+import time
 import unicodedata
 from nltk.stem.snowball import SnowballStemmer
 import re
@@ -20,6 +22,7 @@ from datetime import date
 from dataclasses import dataclass, replace
 
 from llama_index.core import PromptTemplate, QueryBundle, Settings
+from sqlalchemy import event
 from llama_index.core.llms import LLM
 from llama_index.core.schema import NodeWithScore
 from llama_index.core.vector_stores import FilterOperator, MetadataFilter, MetadataFilters
@@ -186,13 +189,16 @@ def fix_citations(answer: str, refs: set[str]) -> str:
     seen: set[str] = set()
 
     def once(m: re.Match) -> str:
-        ids = [i.strip() for i in m.group(2).split(",")]
+        ids = [i.strip() for i in m.group(3).split(",")]
         # ids the model was not given are dropped: no link could back them up
         new = [i for i in ids if i not in seen and i in refs]
         seen.update(ids)
         return f"{m.group(1)}[{', '.join(new)}]" if new else ""
 
-    return re.sub(r"(\s?)\[((?:RX|F)\d+(?:,\s*(?:RX|F)\d+)*)\](?!\()", once, answer)
+    # "([F12])" loses its round brackets too: they would show as "(²)", or as "()" once the
+    # id is dropped
+    return re.sub(r"(\s?)(\()?\[((?:RX|F)\d+(?:,\s*(?:RX|F)\d+)*)\](?(2)\)|(?!\())", once,
+                  answer)
 
 
 # name words that do not identify a rum on their own ("Rum", "Old", "12")
@@ -405,6 +411,11 @@ def _anonymous(text: str) -> str:
 # side and, for the notes, SPLIT_GAP points between their averages. The averages are
 # metadata (ingest.split).
 SPLIT_MIN, SPLIT_GAP = 3, 1.0
+# A country or distillery counts for a tasting note only with this many reviewed rums: one
+# Bulgarian rum that tastes of pencil does not make Bulgaria the pencil country
+NOTE_MIN = 20
+# and for what beginners and experts prefer (see Sommelier._count_levels), reviews from each
+LEVEL_MIN = 30
 
 
 # "More like this": the fields of a rum profile that describe its character, not its name
@@ -570,6 +581,45 @@ def _fired(name: str) -> None:
         fired.append(name)
 
 
+# Database queries of the answer being worked out in this thread (see _timed). The app shares
+# one Sommelier between all visitors, so a counter on the object would mix their questions.
+QUERIES: ContextVar[list[int] | None] = ContextVar("queries", default=None)
+
+
+def _count_query(*_) -> None:
+    counter = QUERIES.get()
+    if counter is not None:
+        counter[0] += 1
+
+
+def _timed(ask):
+    """How long each step of an answer took and how many database queries it made: printed
+    (the app's log on Streamlit Cloud) and kept in last_timing (the probe writes it out), to
+    see where the time goes before speeding anything up."""
+    @functools.wraps(ask)
+    def timed(self, question, *args, progress=None, **kwargs):
+        start, counter, marks = time.perf_counter(), [0], []
+
+        def step(name: str) -> None:
+            marks.append((name, time.perf_counter() - start, counter[0]))
+            if progress:
+                progress(name)
+
+        token = QUERIES.set(counter)
+        try:
+            return ask(self, question, *args, progress=step, **kwargs)
+        finally:
+            QUERIES.reset(token)
+            marks.append(("", time.perf_counter() - start, counter[0]))
+            self.last_timing = {name: (end - begin, after - before) for (name, begin, before),
+                                (_, end, after) in zip(marks, marks[1:])}
+            print("[timing] " + " · ".join(
+                f"{name} {seconds:.1f} s" + (f", {queries} queries" if queries else "")
+                for name, (seconds, queries) in self.last_timing.items())
+                + f" · total {marks[-1][1]:.1f} s", flush=True)
+    return timed
+
+
 class AnswerCutShort(RuntimeError):
     """The model stopped at its length limit (max_tokens), or said nothing at all."""
 
@@ -624,6 +674,8 @@ class Sommelier:
         self.countries, self.population = self._stats()
         self.common = self._common()  # words too common for keyword search (see _keywords)
         self._llm = None  # the configured model, built on first use (see ask)
+        self.last_timing: dict[str, tuple[float, int]] = {}  # see _timed
+        event.listen(self.index.vector_store._engine, "before_cursor_execute", _count_query)
 
     def _search(self, query: QueryBundle, filters: list[MetadataFilter], k: int,
                 mode: str = "default") -> list[NodeWithScore]:
@@ -773,6 +825,7 @@ class Sommelier:
                 scores[ref] = scores.get(ref, 0.0) + 1 / (60 + rank_)
         return scores, meta
 
+    @_timed
     def ask(self, question: str, history: list[tuple[str, str]] | None = None,
             max_price: float | None = None, min_rating: float | None = None,
             min_price: float | None = None, include_sold_out: bool = False, n_rums: int = 3,
@@ -795,9 +848,9 @@ class Sommelier:
         llm: which model writes the answer; default is the configured one (see config.py).
         The app and the probe always pass one, so a missing key for the configured provider
         only matters when it is really used.
-        progress: called with "understand", "search" and "answer" as each step starts, so the
-        app can show what is going on (a slow model otherwise looks like a hang)."""
-        step = progress or (lambda _: None)
+        progress: called with "understand", "search" and "answer" as each step starts (see
+        _timed, which always passes one)."""
+        step = progress
         if llm is None:
             self._llm = self._llm or make_llm()
             llm = self._llm
@@ -816,7 +869,8 @@ class Sommelier:
         language = wishes.language or "the same language as the request"
         if wishes.intent == "recommend" and wishes.count:
             n_rums = wishes.count  # "a flight of four"
-        if wishes.superlative and wishes.intent in ("about", "question") and not wishes.names:
+        if ((wishes.superlative or wishes.note_by or wishes.levels_by) and wishes.intent in ("about", "question")
+                and not wishes.names):
             wishes.intent = "recommend"  # "Was ist der stärkste Rum?" asks for rums
             _fired("intent_to_recommend")
         if wishes.award and wishes.intent in ("about", "question") and not wishes.names:
@@ -864,6 +918,13 @@ class Sommelier:
         # embed the search query once and reuse it for every search below
         query = QueryBundle(search, embedding=Settings.embed_model.get_query_embedding(search))
 
+        # "Welches Land ist für Bleistift bekannt?" needs a count over all reviews, which no
+        # search over the best matches can give; the leaders' rums are the examples
+        counted, examples = self._count_notes(wishes) if wishes.note_by else ("", [])
+        if wishes.levels_by:
+            more, also = self._count_levels(wishes.levels_by)
+            counted, examples = counted + more, examples + also
+        n_rums = max(n_rums, len(examples))  # two notes asked: examples for both
         rum_filters = [_eq("kind", "rum")]
         if max_price:
             rum_filters.append(MetadataFilter(key="price_eur", value=max_price, operator=FilterOperator.LTE))
@@ -909,7 +970,7 @@ class Sommelier:
                                        (self.names.find(name, 1) for name in wishes.reference)
                                        if refs))[:2] if not wishes.dislike else [])
             picked, step_up, similar = self._pick(query, rum_filters, wishes, n_rums,
-                                                  candidates, avoid, use, like)
+                                                  candidates, avoid, use, like, examples)
             picked = list(dict.fromkeys(referred + picked))[:n_rums]
             step_up = step_up if step_up not in picked else None
         self.last_step_up = step_up
@@ -973,7 +1034,8 @@ class Sommelier:
         step("answer")
         similar = {ref: note for ref, note in similar.items() if ref in picked}
         self.last_similar = similar
-        fields = dict(context_str=_context(nodes, frozenset(compare), self.population, similar),
+        fields = dict(context_str=counted + _context(nodes, frozenset(compare),
+                                                     self.population, similar),
                       history=format_history(history),
                       task=TASKS[wishes.intent].format(
                           # "4 Rums": "at most 4" let the model stop at two
@@ -1040,6 +1102,94 @@ class Sommelier:
         keeps the full query."""
         return " ".join(w for w in re.findall(r"\w+", query)
                         if _STEM.stem(w.lower()) not in self.common)
+
+    def _count_notes(self, wishes: Wishes) -> tuple[str, list[str]]:
+        """For each asked note: in which countries (or distilleries) the most reviewed rums
+        have a review that mentions it, as a block for the notes, and the rums whose reviews
+        mention it most, from the two leaders. Shares of rums, not of reviews: a few much
+        reviewed rums would otherwise make a country's character."""
+        from sqlalchemy import text
+        blocks, examples = [], []
+        for ask in wishes.note_by:
+            by = ask["by"]
+            # whole words, also in the plural ("tyres"), not "tired" for "tire"
+            pattern = r"\m(" + "|".join(ask["notes"]) + r")(s|es)?\M"
+            with self.index.vector_store._engine.connect() as conn:
+                rows = conn.execute(text(f"""
+                    WITH rums AS (
+                        SELECT metadata_->>'ref' AS ref, metadata_->>'{by}' AS grp,
+                               count(*) FILTER (WHERE text ~* :pattern) AS hits
+                        FROM data_{config.TABLE}
+                        WHERE metadata_->>'kind' = 'rum' AND metadata_->>'part' = 'reviews'
+                        GROUP BY 1, 2)
+                    SELECT grp, count(*) FILTER (WHERE hits > 0), count(*),
+                           (array_agg(ref ORDER BY hits DESC) FILTER (WHERE hits > 0))[1:5]
+                    FROM rums GROUP BY grp"""), {"pattern": pattern}).all()
+            hits = sum(row[1] for row in rows)
+            rums = sum(row[2] for row in rows)
+            groups = sorted((row for row in rows
+                             if row[0] and row[0] != "Multiple countries"
+                             and row[2] >= NOTE_MIN and row[1]),
+                            key=lambda row: row[1] / row[2], reverse=True)[:5]
+            word = "countries" if by == "country" else "distilleries"
+            lines = [f"### Counted over all RumX reviews: \"{' / '.join(ask['notes'])}\" by {by}",
+                     f"Share of each {by}'s reviewed rums with at least one review that "
+                     f"mentions it (all {word}: {hits} of {rums} rums, {hits / max(rums, 1):.0%}"
+                     f"; only {word} with at least {NOTE_MIN} reviewed rums):"]
+            lines += [f"- {grp}: {n / total:.0%} ({n} of {total} rums)"
+                      for grp, n, total, _ in groups]
+            if not groups:
+                lines.append("- no reviews mention it")
+            blocks.append("\n".join(lines))
+            # the rum that mentions it most in each of the two leaders, if they stand out
+            # (twice the share of all); for a single note also the second of the first
+            leaders = [refs for _, n, total, refs in groups[:2]
+                       if n / total >= 2 * hits / max(rums, 1)]
+            examples += [refs[0] for refs in leaders] + (
+                leaders[0][1:2] if leaders and len(wishes.note_by) == 1 else [])
+        return ("\n\n".join(blocks) + "\n\n" if blocks else ""), list(dict.fromkeys(examples))
+
+    def _count_levels(self, by: str) -> tuple[str, list[str]]:
+        """Which countries (or distilleries) get a larger share of the beginners' reviews than
+        of the experts', and the other way round, with each group's average rating there, as
+        a block for the notes; examples: the rum most reviewed by beginners in their top
+        pick and by experts in theirs. From the averages stored per rum (ingest.split)."""
+        from sqlalchemy import text
+        m = lambda k: f"coalesce((metadata_->>'{k}')::float, 0)"  # noqa: E731
+        with self.index.vector_store._engine.connect() as conn:
+            rows = conn.execute(text(f"""
+                WITH rums AS (  -- a long profile is several chunks: each rum once
+                    SELECT DISTINCT ON (metadata_->>'ref') metadata_
+                    FROM data_{config.TABLE}
+                    WHERE metadata_->>'kind' = 'rum' AND metadata_->>'part' = 'profile')
+                SELECT metadata_->>'{by}', sum({m('beginners_n')}),
+                       sum({m('beginners')} * {m('beginners_n')}), sum({m('experts_n')}),
+                       sum({m('experts')} * {m('experts_n')}),
+                       (array_agg(metadata_->>'ref' ORDER BY {m('beginners_n')} DESC))[1],
+                       (array_agg(metadata_->>'ref' ORDER BY {m('experts_n')} DESC))[1]
+                FROM rums GROUP BY 1""")).all()
+        rows = [row for row in rows if row[0] and row[0] != "Multiple countries"
+                and min(row[1], row[3]) >= LEVEL_MIN]
+        if not rows:
+            return "", []
+        beginners, experts = sum(row[1] for row in rows), sum(row[3] for row in rows)
+        # how much more of the beginners' reviews than of the experts' go to it, in points:
+        # a ratio would put tiny places first (Peru: 0.7 % against 0.2 %)
+        lean = {row[0]: row[1] / beginners - row[3] / experts for row in rows}
+        line = lambda row: (  # noqa: E731
+            f"- {row[0]}: {row[1] / beginners:.1%} of the beginners' reviews (average "
+            f"{row[2] / row[1]:.1f}/10), {row[3] / experts:.1%} of the experts' (average "
+            f"{row[4] / row[3]:.1f}/10)")
+        ranked = sorted(rows, key=lambda row: lean[row[0]], reverse=True)
+        lines = [f"### Counted over all RumX reviews: which {by} beginners and experts prefer",
+                 f"Beginners have rated fewer than {BEGINNER} rums on RumX, experts over "
+                 f"{EXPERT:,} ({int(beginners):,} and {int(experts):,} reviews; only places "
+                 f"with at least {LEVEL_MIN} reviews from each).",
+                 "Beginners review these more often than experts:",
+                 *map(line, ranked[:4]),
+                 "Experts review these more often than beginners:",
+                 *map(line, ranked[::-1][:4])]
+        return "\n".join(lines) + "\n\n", [ranked[0][5], ranked[-1][6]]
 
     def _superlative(self, wishes: Wishes, avoid: set[str],
                      only: set[str] | None = None) -> list[str]:
@@ -1151,11 +1301,12 @@ class Sommelier:
 
     def _pick(self, query: QueryBundle, rum_filters: list[MetadataFilter], wishes: Wishes,
               n_rums: int, candidates: int, avoid: set[str] = frozenset(),
-              use: QueryBundle | None = None, like: list[str] = ()
-              ) -> tuple[list[str], str | None, dict[str, str]]:
+              use: QueryBundle | None = None, like: list[str] = (),
+              examples: list[str] = ()) -> tuple[list[str], str | None, dict[str, str]]:
         """Stage 1 + ranking: the rums to show, the optional "a bit more" rum, and for rums
         found as similar to another rum what they share with it (see _similar).
-        like: rums they want something similar to ("so etwas wie Don Papa")."""
+        like: rums they want something similar to ("so etwas wie Don Papa").
+        examples: rums to show in this order (see _count_notes)."""
         # k counts chunks, and a rum can have several, so ask for more to get ~20 rums
         k = candidates * 3 // 2
         # "ausgezeichnet", "Platz 3 bei den Awards bis 30 €": only the rums on the award lists
@@ -1165,7 +1316,9 @@ class Sommelier:
         # a named list it is about the winners, also those sold out by now
         tally = self.awards.tally(wishes.award) if wishes.award.split()[:1] == [WINNERS] else {}
         ranked = category or bool(tally)
-        if wishes.superlative and not places:
+        if examples and not places:
+            places, ranked = {ref: i + 1 for i, ref in enumerate(examples)}, True
+        elif wishes.superlative and not places:
             # "der stärkste / bestbewertete Rum": a ranking of all rums, which no similarity
             # search can find (it sees only its ~20 best matches). Treated like an award list.
             order = self._superlative(wishes, avoid)

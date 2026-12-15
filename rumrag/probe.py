@@ -111,6 +111,16 @@ def _retry(call):
             time.sleep(wait)
 
 
+STEPS = {"understand": "Verstehen", "search": "Suche", "answer": "Antwort"}
+
+
+def _timing(timing: dict[str, tuple[float, int]]) -> str:
+    """"Verstehen 2,1 s · Suche 0,8 s, 22 Abfragen · Antwort 4,0 s" (see sommelier._timed)."""
+    return " · ".join(f"{STEPS.get(name, name)} {seconds:.1f} s".replace(".", ",")
+                      + (f", {queries} Abfragen" if queries else "")
+                      for name, (seconds, queries) in timing.items())
+
+
 def _ask(sommelier: Sommelier, question: str, history: list, llm, wishes: dict,
          understand_llm=None):
     """wishes: those behind the last answer; replaced by this message's (like the app does).
@@ -227,7 +237,7 @@ def probe(provider: str | None = None, model: str | None = None, only: list[int]
                         f"{f' ohne {w.reference}' if w.reference else ''} · "
                         f"*Suchanfrage:* {w.query}"
                         f"{f' · *Zweck:* {w.use}' if w.use else ''}"
-                        f" ({time.time() - start:.0f} s)  \n"
+                        f" ({time.time() - start:.0f} s: {_timing(sommelier.last_timing)})  \n"
                         f"*Wünsche:* {w.describe(sommelier.last_step_up)}  \n"
                         f"*Sicherungsnetze:* {', '.join(fired) or 'keins'}\n\n"
                         + "".join(f"*Mehr wie dieser:* `{ref}` ähnlich zu {note}  \n"

@@ -38,7 +38,7 @@ UNDERSTAND = PromptTemplate(
     '"reference": [], "dislike": "", "rums": [], '
     '"max_price": null, "min_price": null, "around_price": null, "price": null, "rating": null, "min_rating": null, "min_abv": null, "max_abv": null, '
     '"strength": null, "count": null, "sold_out": false, "buyable": false, "countries": [], "not_countries": [], "material": null, '
-    '"min_age": null, "age": null, "popular": false, "forum": false, "variety": false, "steps": {}, "unsweetened": false, "real_rum": false, "cooking": false, "use": "", "award": "", "superlative": null, "unhandled": ""}\n'
+    '"min_age": null, "age": null, "popular": false, "forum": false, "variety": false, "steps": {}, "unsweetened": false, "real_rum": false, "cooking": false, "use": "", "award": "", "superlative": null, "note_by": [], "levels_by": null, "unhandled": ""}\n'
     "- new_request: true if the new message asks for something new compared with the request "
     "behind the last answer (another taste, style, use or occasion, or another rum to compare "
     "with), even if it also says \"zu teuer\" or \"stattdessen\"; false if it only adjusts or "
@@ -163,6 +163,14 @@ UNDERSTAND = PromptTemplate(
     "experts and beginners disagree most (\"Experten lieben ihn, Einsteiger nicht\" -> "
     "{\"by\": \"experts\", \"way\": \"max\"}, the other way round \"min\"). Not for \"a good rum\" or \"the best rum for "
     "a Mai Tai\" (a recommendation, not a ranking of all rums); else null.\n"
+    "- note_by: if they ask which country or distillery is known for a tasting note or "
+    "tastes most of it (\"Welches Land ist für Bleistift bekannt?\", \"welche Brennerei "
+    "schmeckt am meisten nach Banane?\"), one entry per note as {\"notes\": [the note as "
+    "English reviews write it, close variants, and the German word], \"by\": \"country\" | "
+    "\"distillery\"}: \"Bleistift\" -> [{\"notes\": [\"pencil\", \"pencil shavings\", "
+    "\"graphite\", \"Bleistift\"], \"by\": \"country\"}]; else [].\n"
+    "- levels_by: \"country\" or \"distillery\" if they ask which countries or distilleries "
+    "beginners or experts prefer, drink most or rate highest; else null.\n"
     "- unhandled: the part of the new message that none of the fields above can express "
     "(counting, comparing bottlers or distilleries, statistics, anything else), copied word "
     "for word from the message; else \"\".\n"
@@ -286,6 +294,11 @@ class Wishes:
     steps: dict[str, str] = field(default_factory=dict)
     # "der stärkste Rum": {"by": "alcohol", "way": "max"}, ranked over all rums in the code
     superlative: dict[str, str] = field(default_factory=dict)
+    # "Welches Land ist für Bleistift bekannt?": [{"notes": ["pencil", ...], "by":
+    # "country"}], counted over all reviews in the code (Sommelier._count_notes)
+    note_by: list[dict] = field(default_factory=list)
+    # "Welches Land bevorzugen Einsteiger?": "country" or "distillery" (Sommelier._count_levels)
+    levels_by: str = ""
     # the part of the question no field can express: logged, the cases a tool-using agent
     # would be needed for
     unhandled: str = ""
@@ -436,6 +449,17 @@ class Wishes:
             parts.append("wants rums with a RumX Community Award" if self.award == "any" else
                          f"asks about the RumX Community Award \"{self.award}\" (the places "
                          "are in the headings)")
+        for ask in self.note_by:
+            parts.append(f"asks which {ask['by']} RumX reviews most often describe as "
+                         f"\"{ask['notes'][0]}\": counted over ALL reviews, the result is "
+                         "in the RumX data under \"Counted\". Name the leaders with their "
+                         "share and how many rums stand behind it; the rums are examples "
+                         "from the leaders")
+        if self.levels_by:
+            parts.append(f"asks which {self.levels_by} beginners and experts prefer: counted "
+                         "over ALL reviews, the result is in the RumX data under \"Counted\". "
+                         "Say what each group drinks more often than the other and how they "
+                         "rate it; the rums are examples")
         if self.superlative.get("by") == "experts":
             parts.append("asks for the rums that experts (over 1,000 ratings on RumX) like "
                          + ("much more" if self.superlative["way"] == "max" else "much less")
@@ -613,11 +637,29 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
                   use=data["use"].strip()[:80] if isinstance(data.get("use"), str) else "",
                   award=data["award"].strip()[:80] if isinstance(data.get("award"), str) else "",
                   superlative=_superlative(data.get("superlative")),
+                  note_by=_note_by(data.get("note_by")),
+                  levels_by=data["levels_by"] if data.get("levels_by") in ("country", "distillery")
+                  else "",
                   unhandled=data["unhandled"].strip()[:200]
                   if isinstance(data.get("unhandled"), str) else "")
 
 
 SUPERLATIVE_BY = ("rating", "alcohol", "age", "price", "experts")
+
+
+def _note_by(raw) -> list[dict]:
+    """At most three notes, each as words that are safe in a database pattern (letters,
+    spaces, hyphens)."""
+    asks = []
+    for ask in raw if isinstance(raw, list) else []:
+        if not (isinstance(ask, dict) and ask.get("by") in ("country", "distillery")
+                and isinstance(ask.get("notes"), list)):
+            continue
+        notes = [n.strip().lower() for n in ask["notes"]
+                 if isinstance(n, str) and re.fullmatch(r"[^\W\d_][^\W\d_ -]*(?:[ -][^\W\d_]+){0,3}", n.strip())]
+        if notes:
+            asks.append({"notes": list(dict.fromkeys(notes))[:6], "by": ask["by"]})
+    return asks[:3]
 
 
 def _superlative(raw) -> dict[str, str]:

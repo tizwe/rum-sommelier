@@ -118,9 +118,11 @@ def is_busy(error: Exception) -> bool:
     return any(s in text for s in BUSY)
 
 
-# Cloud Postgres (e.g. Neon) closes idle connections after a few minutes: test each pooled
-# connection before use and recycle older ones so requests after a pause don't hit stale sockets.
-POOL_KWARGS = {"pool_pre_ping": True, "pool_recycle": 240}
+# Neon closes all connections when its compute sleeps, after 5 minutes without a query. A
+# pooled connection older than 4 minutes is replaced before use, so one that went through
+# such a sleep is never used. (Testing each connection before use instead, pool_pre_ping,
+# costs a round trip to the database before each of the ~20 searches of an answer.)
+POOL_KWARGS = {"pool_recycle": 240}
 
 
 def engine():

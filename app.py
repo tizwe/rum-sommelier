@@ -1162,6 +1162,15 @@ def sommelier():
     return Sommelier()
 
 
+@st.cache_resource(show_spinner=False, max_entries=8)
+def owner_llm(provider: str, model: str):
+    """A model on the owner's keys, built once and shared: a new client for every question
+    would open a new connection to the provider each time (~0.1-0.3 s per call). Models on a
+    visitor's own key are built per question, so their key is not kept."""
+    from rumrag.setup import make_llm
+    return make_llm(provider, model)
+
+
 @st.cache_resource(show_spinner=False)
 def _warmup_state() -> dict[str, bool]:
     return {"ready": False}
@@ -1662,8 +1671,9 @@ if question:
             client = sommelier()
             for i, ((prov, current), first) in enumerate(tries):
                 try:
-                    llm = make_llm(prov, current, api_key)
-                    understand_llm = make_llm(*first) if first else None
+                    llm = (make_llm(prov, current, api_key) if api_key
+                           else owner_llm(prov, current))
+                    understand_llm = owner_llm(*first) if first else None
                     answer, sources = _run_with_ticker(
                         lambda: client.ask(question, history=history, llm=llm,
                                            previous=previous, understood=understood,
