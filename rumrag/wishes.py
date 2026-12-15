@@ -66,8 +66,11 @@ UNDERSTAND = PromptTemplate(
     "süß, ohne Zucker\" write \"dry rum\", never \"not sweet\" or \"without sugar\"; for "
     "\"the opposite of X\" describe the opposite style without naming X. Add no casks, "
     "styles or flavours they did not ask for, except this: if they name a use (baking, a "
-    "cocktail), add the styles an expert would choose for it (\"for a Mai Tai\" -> \"Mai "
-    "Tai, funky Jamaican rum, aged rum\"), because few reviews mention the use itself. If "
+    "cocktail) or another drink they like (whisky, bourbon, cognac, liqueur, gin, mezcal), "
+    "add the rum styles and flavours an expert would choose for it (\"for a Mai Tai\" -> "
+    "\"Mai Tai, funky Jamaican rum, aged rum\"; \"likes cask-strength whisky\" -> \"cask "
+    "strength aged rum, oak, dry, complex\"; \"likes liqueur\" -> \"sweet smooth rum, "
+    "vanilla, caramel, mild\"), because few reviews mention the use or other drink itself. If "
     "they describe something without knowing "
     "its name, add the term a rum expert would use (\"sugar they add afterwards\" -> "
     "\"dosage added sugar\"; \"that wooden still in Guyana\" -> \"Port Mourant wooden pot "
@@ -123,9 +126,10 @@ UNDERSTAND = PromptTemplate(
     "never from a flavour or a colour alone.\n"
     "- min_age: the minimum age in years if a number is named (\"mindestens 5 Jahre gereift\" "
     "-> 5), else null.\n"
-    "- age: \"old\" if they want an old, long-aged rum without naming a number, \"young\" if "
-    "they want a young or unaged one, else null. \"Gereift\" or \"aged\" alone (as opposed "
-    "to unaged) is no age wish.\n"
+    "- age: \"old\" if they want an old, long-aged rum without naming a number, \"aged\" "
+    "if they want a cask-aged rum (as opposed to white/unaged: \"fassgereift\", \"gereift\", "
+    "\"dunkel\", cask strength / \"Fassstärke\", or for drinkers of barrel-aged spirits like "
+    "whisky, bourbon or cognac), \"young\" if they want a young, white or unaged one, else null.\n"
     "- popular: true if they want a popular, well-known rum, a classic or a community "
     "favourite, else false.\n"
     "- forum: true if they ask what the community forum says or recommends, or for an "
@@ -205,7 +209,6 @@ PATCHES = [
     (' Strong or intense flavour alone is no strength wish.', ''),
     ('; a region like "Caribbean" is no country', ''),
     ('; never from a flavour or a colour alone', ''),
-    (' "Gereift" or "aged" alone (as opposed to unaged) is no age wish.', ''),
     (' A taste wish like "nicht süß" alone is no reason.', ''),
     ('"zu teuer", "billiger!" -> {"price": "less"}; "darf etwas mehr kosten" -> '
      '{"price": "more"}; "preislich was dazwischen" -> {"price": "between"}; "noch '
@@ -441,7 +444,9 @@ class Wishes:
             parts.append(f"aged at most {self.max_age:g} years")
         if self.age == "old":
             parts.append("wants an old, long-aged rum")
-        if self.age == "young":
+        elif self.age == "aged":
+            parts.append("wants a cask-aged rum (not white or unaged)")
+        elif self.age == "young":
             parts.append("wants a young or unaged rum")
         if self.superlative and self.award and not self.award_missing:
             year = re.search(r"\b20\d\d\b", self.award)
@@ -640,7 +645,7 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
     material = data.get("material") if data.get("material") in ("cane juice", "molasses") else None
     min_age = _number(data.get("min_age"))
     min_age = min_age if min_age and 0 < min_age <= 100 else None
-    age = data.get("age") if data.get("age") in ("old", "young") else None
+    age = data.get("age") if data.get("age") in ("old", "aged", "young") else None
     language = data.get("language") if isinstance(data.get("language"), str) else ""
     language = language.strip() if re.fullmatch(r"[A-Za-z ]{2,20}", language.strip()) else ""
     return Wishes(query.strip()[:300] or fallback_query, max_price, price, rating, intent,
@@ -888,8 +893,11 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
             a = _percentile(abv[ref], all_abvs)
             s += WEIGHT * (a if w.strength == "high" else 1 - a)
         if w.age and age[ref]:
-            a = _percentile(age[ref], all_ages)
-            s += WEIGHT * (a if w.age == "old" else 1 - a)
+            if w.age == "aged":
+                s += WEIGHT
+            else:
+                a = _percentile(age[ref], all_ages)
+                s += WEIGHT * (a if w.age == "old" else 1 - a)
         if w.popular:
             s += WEIGHT * _percentile(count[ref], all_counts)
         elif w.cooking and not w.rating and not listed:
@@ -962,6 +970,8 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
     strong = None if (w.min_abv or w.max_abv) else pop.abv_range(w.strength)
     if strong:
         ordered = [r for r in ordered if strong[0] <= abv[r] <= strong[1]] or ordered
+    if w.age in ("aged", "old") and not (w.min_age or w.max_age):
+        ordered = [r for r in ordered if age[r] > 0] or ordered
     if w.max_price:
         within = [r for r in ordered if 0 < price[r] <= w.max_price]
         above = [r for r in ordered if w.max_price < price[r] <= w.max_price * STEP_UP]

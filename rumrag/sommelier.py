@@ -1558,6 +1558,8 @@ class Sommelier:
                 if bounds[1] != float("inf"):  # "expensive" has no upper end (SQL knows no inf)
                     extra.append(MetadataFilter(key=key, value=bounds[1],
                                                 operator=FilterOperator.LTE))
+        if wishes.age in ("aged", "old") and not (wishes.min_age or wishes.max_age):
+            extra.append(MetadataFilter(key="age", value=0, operator=FilterOperator.GT))
         # Named limits together with a vague range can leave nothing ("cheap" and at least
         # 85 % for rum balls): then the named limits alone still bring rums that meet them.
         searches = [extra, hard] if hard and len(hard) < len(extra) else [extra] * bool(extra)
