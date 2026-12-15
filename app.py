@@ -1071,8 +1071,10 @@ def _sources_table_html(items, order: dict[str, int] | None = None,
 def show_sources(sources, answer: str, lang: str = "de") -> None:
     t = I18N[lang]
     order = numbers(answer)
-    cited = sorted((s for s in sources if s.ref in order), key=lambda s: order[s.ref])
-    others = [s for s in sources if s.ref not in order]
+    # rums first, then forum threads; within each, in the order the answer cites them
+    cited = sorted((s for s in sources if s.ref in order),
+                   key=lambda s: (s.kind == "forum", order[s.ref]))
+    others = sorted((s for s in sources if s.ref not in order), key=lambda s: s.kind == "forum")
     if cited:
         # a number in the list only where the text shows that number (rum names are links)
         st.markdown(_sources_table_html(cited, order=numbered(answer) or None, lang=lang),
