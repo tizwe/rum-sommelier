@@ -1,6 +1,7 @@
 """Feedback from the app's visitors, stored in the database next to the rums, so it needs no
 other service. `python -m rumrag feedback` prints it."""
 import json
+import os
 
 from sqlalchemy import text
 
@@ -22,8 +23,18 @@ def save(message: str, chat: list[dict] | None = None, lang: str = "", model: st
                    "chat": json.dumps(chat, ensure_ascii=False, default=str) if chat else None})
 
 
-def show(days: int = 30) -> None:
-    with engine().begin() as c:
+def show(days: int = 30, local: bool = False) -> None:
+    """From the hosted app's database (NEON_URL in .env) unless local."""
+    url = os.getenv("NEON_URL")
+    if url and not local:
+        from sqlalchemy import create_engine
+        from sqlalchemy.engine import make_url
+        # The same driver as engine(): SQLAlchemy 2.1 would pick psycopg 3 for postgresql://
+        db = create_engine(make_url(url.replace("postgres://", "postgresql://", 1))
+                           .set(drivername="postgresql+psycopg2"))
+    else:
+        db = engine()
+    with db.begin() as c:
         c.execute(text(TABLE))
         rows = c.execute(text("SELECT created, lang, model, message, chat FROM app_feedback "
                               "WHERE created > now() - make_interval(days => :days) "
