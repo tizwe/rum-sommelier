@@ -240,7 +240,9 @@ INTENTS = ("recommend", "about", "question", "off_topic", "unclear")
 # three, the cheapest of them was already a cheaper option, so a little below it is enough.
 CHEAPER = {1: 0.75, 2: 0.85}
 CHEAPER_MANY = 0.9
-STEP_UP = 1.25  # up to 25 % over budget a rum can still come as the "a bit more" option
+# Up to 15 % over budget a rum can still come as the "a bit more" option ("unter 30 €" ->
+# 34.50 €). Not after "um die 30 €": the range around it (AROUND) is the leeway already.
+STEP_UP = 1.15
 # Without a word about price, an alternative to a rum stays in its price range: at most this
 # much dearer (see Sommelier._understand).
 ANCHOR = 1.5
@@ -264,7 +266,7 @@ VALUE_NEAR = 0.5  # ... in a value ranking (points above the typical rating) hal
 ALIKE = ("distillery", "country", "material")  # traits that make two rums the same kind
 # A step relative to the rums suggested last ("zu teuer", "noch stärker", "jünger") moves
 # these limits; the soft wish of the same kind is then replaced by the step (see follow).
-AROUND = 0.2  # "um die 40 €" -> 32 to 48 €
+AROUND = 0.2  # "um die 30 €" -> 24 to 36 €
 LIMITS = {"price": ("min_price", "max_price", "price"), "alcohol": ("min_abv", "max_abv", "strength"),
           "age": ("min_age", "max_age", "age"), "rating": ("min_rating", "max_rating", "rating")}
 UNIT = {"alcohol": 0.1, "age": 1.0, "rating": 0.1}  # the smallest step; prices step by 3-5 %
@@ -328,6 +330,7 @@ class Wishes:
     award: str = ""               # "any" or a RumX award category (see awards.py)
     award_missing: bool = False   # that category does not exist (that year): set by the code
     anchored: bool = False        # max_price comes from the rums talked about, not the user
+    around: bool = False          # min/max_price are a range around a price ("um die 30 €")
     aim_abv: tuple = (None, None)  # (min, max) preferred after "stärker"/"schwächer", see STEP
     understood: bool = True       # False if the model's reply was no JSON (search as asked)
     # the user's words for not liking the reference rums ("mag Don Papa nicht"); else they
@@ -614,7 +617,8 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
     if min_price and max_price and min_price >= max_price:  # contradictory: keep the budget
         min_price = None
     around = _number(data.get("around_price"))
-    if around and 0 < around < 100_000 and not (min_price or max_price):
+    around = around if around and 0 < around < 100_000 and not (min_price or max_price) else None
+    if around:
         # "um die 40 €" is a target, not an upper limit: a range around it
         min_price, max_price = round(around * (1 - AROUND), 2), round(around * (1 + AROUND), 2)
     price = data.get("price") if data.get("price") in ("low", "high") else None
@@ -659,7 +663,7 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
                   real_rum=data.get("real_rum") is True, buyable=data.get("buyable") is True,
                   dislike=data["dislike"].strip()[:80] if isinstance(data.get("dislike"), str)
                   else "",
-                  cooking=data.get("cooking") is True, max_abv=max_abv,
+                  cooking=data.get("cooking") is True, max_abv=max_abv, around=bool(around),
                   steps=_steps(data.get("steps")),
                   use=data["use"].strip()[:80] if isinstance(data.get("use"), str) else "",
                   award=data["award"].strip()[:80] if isinstance(data.get("award"), str) else "",
@@ -784,11 +788,16 @@ def _price_fit(price: float, prices: list[float], w: Wishes) -> float | None:
         return None
     if not price:  # no current offer: price unknown
         return 0.0 if w.max_price else 0.3
+    if w.max_price and w.around and w.min_price:
+        # "um die 30 €": the closer to 30 the better (1 at 30, 0.5 at the ends of the range),
+        # else the dearest rums of the range win as often as the cheapest
+        target = (w.min_price + w.max_price) / 2
+        return max(0.0, 1 - 0.5 * abs(price - target) / (target * AROUND))
     if w.max_price:
         if price <= w.max_price:
             return 1.0
         over = price / w.max_price - 1
-        return max(0.0, 1 - over / (STEP_UP - 1)) * 0.5  # fades out until 25 % over budget
+        return max(0.0, 1 - over / (STEP_UP - 1)) * 0.5  # fades out until STEP_UP
     if w.price == "low":
         # spread over the cheap quarter itself: from 1 for the cheapest rum down to 0 at its
         # upper end, so that within "günstig" a cheaper rum clearly scores higher
@@ -854,7 +863,9 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
     all_ages = pop.ages or ages
     all_counts = pop.counts if any(pop.counts) else counts
     low, high = min(relevance.values(), default=0), max(relevance.values(), default=1)
-    normal_price = NORMAL_PRICE
+    # "über 50 €": the brake starts at their lower limit, so 55 € is no worse than 50 €,
+    # but a 2,750 € rarity no longer wins on its rating alone
+    normal_price = max(NORMAL_PRICE, w.min_price or 0)
     poor_rating = all_ratings[int(POOR_BELOW * (len(all_ratings) - 1))] if all_ratings else 0
 
     def score(ref: str) -> float:
@@ -864,8 +875,8 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
         fit = _price_fit(price[ref], all_prices, w)
         if fit is not None:
             s += WEIGHT * fit
-        elif not w.min_price and price[ref] and not listed:
-            # No word about price: normal prices are the safer guess. The rating bonus
+        elif price[ref] and not listed:
+            # No upper limit on the price: normal prices are the safer guess. The rating bonus
             # favours rare, dear bottles (a 1207 € rum in a tasting mix, 341 € as a gift),
             # so above a normal price (NORMAL_PRICE) a rum loses DOUBLING for every doubling
             # of its price, on a smooth curve (60 € -0.15, 120 € -0.3, 240 € -0.45, 480 €
@@ -982,7 +993,7 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
         # after "too expensive", which just turned that price down.
         if w.steps.get("price"):  # "zu teuer", "etwas mehr": in price order, see below
             picked.sort(key=lambda r: price[r] or float("inf"))
-        if not within or w.steps.get("price") in ("less", "between") or w.anchored:
+        if not within or w.steps.get("price") in ("less", "between") or w.anchored or w.around:
             return picked, None
         return picked, next((r for r in above if r not in picked), None)
     picked = best(ordered)
