@@ -266,6 +266,7 @@ VALUE_NEAR = 0.5  # ... in a value ranking (points above the typical rating) hal
 ALIKE = ("distillery", "country", "material")  # traits that make two rums the same kind
 # A step relative to the rums suggested last ("zu teuer", "noch stärker", "jünger") moves
 # these limits; the soft wish of the same kind is then replaced by the step (see follow).
+CHEAPER_EDGE = 0.05  # within a budget: the bonus for the cheapest end (see _price_fit)
 AROUND = 0.2  # "um die 30 €" -> 24 to 36 €
 LIMITS = {"price": ("min_price", "max_price", "price"), "alcohol": ("min_abv", "max_abv", "strength"),
           "age": ("min_age", "max_age", "age"), "rating": ("min_rating", "max_rating", "rating")}
@@ -782,8 +783,8 @@ class Population:
 
 
 def _price_fit(price: float, prices: list[float], w: Wishes) -> float | None:
-    """0..1, how well the price fits the wishes; None if there is no price wish.
-    prices: all prices (sorted) to compare with."""
+    """0..1 (a little more within a budget), how well the price fits the wishes; None if
+    there is no price wish. prices: all prices (sorted) to compare with."""
     if not (w.max_price or w.price):
         return None
     if not price:  # no current offer: price unknown
@@ -795,7 +796,11 @@ def _price_fit(price: float, prices: list[float], w: Wishes) -> float | None:
         return max(0.0, 1 - 0.5 * abs(price - target) / (target * AROUND))
     if w.max_price:
         if price <= w.max_price:
-            return 1.0
+            # within the budget every price fits, but of two near-equal rums the cheaper one
+            # comes first: up to CHEAPER_EDGE more at the lower end, too little to outweigh
+            # a better fit
+            low = w.min_price or 0.0
+            return 1.0 + CHEAPER_EDGE * (w.max_price - price) / max(w.max_price - low, 0.01)
         over = price / w.max_price - 1
         return max(0.0, 1 - over / (STEP_UP - 1)) * 0.5  # fades out until STEP_UP
     if w.price == "low":
