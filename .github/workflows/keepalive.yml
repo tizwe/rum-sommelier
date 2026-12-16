@@ -1,0 +1,38 @@
+# Keeps the demo awake: Streamlit Community Cloud puts an app to sleep after about 12 hours
+# without visitors. A plain HTTP request does not count as a visit (the app only runs once a
+# browser opens its websocket), so a headless browser opens the page, and if it already
+# sleeps, presses the wake-up button.
+name: Keep demo awake
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"  # every 6 hours (UTC)
+  workflow_dispatch:
+
+jobs:
+  visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: Open the app
+        run: |
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          URL = "https://rum-sommelier.streamlit.app/"
+          with sync_playwright() as p:
+              page = p.chromium.launch().new_page()
+              page.goto(URL, wait_until="domcontentloaded", timeout=90_000)
+              page.wait_for_timeout(10_000)
+              wake = page.get_by_role("button", name="Yes, get this app back up!")
+              if wake.count():
+                  print("app was asleep, waking it up")
+                  wake.click()
+                  page.wait_for_timeout(90_000)  # let it boot
+              else:
+                  print("app was awake")
+              page.wait_for_timeout(20_000)  # stay long enough to count as a visit
+          PY

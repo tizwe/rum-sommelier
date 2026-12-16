@@ -1,4 +1,4 @@
-"""CLI: python -m rumrag {scrape,scrape-forum,ingest,backfill,update,ask,probe,feedback}"""
+"""CLI: python -m rumrag {scrape,scrape-forum,ingest,backfill,update,ask,probe,variety,feedback}"""
 import argparse
 
 
@@ -45,6 +45,12 @@ def main() -> None:
                    "for a small model (wishes.PATCHES), to test a stronger one")
     p.add_argument("--bare", action="store_true", help="ask the model alone, without database "
                    "and prompt, to compare the same model with and without RAG")
+    v = sub.add_parser("variety", help="ask many recommendation questions and count how often "
+                                       "each rum is picked (data/probe/variety-*.md)")
+    v.add_argument("--questions", help="file with your own list of questions")
+    v.add_argument("--understand", help="model for the first step, e.g. "
+                   "gemini:gemini-4-hydrogen@low (default: UNDERSTAND_LLM from .env)")
+    v.add_argument("--pause", type=float, default=1.0, help="seconds between questions")
     fb = sub.add_parser("feedback", help="print what visitors of the app sent as feedback")
     fb.add_argument("--days", type=int, default=30)
     fb.add_argument("--local", action="store_true",
@@ -69,6 +75,9 @@ def main() -> None:
     elif args.cmd == "feedback":
         from .feedback import show
         show(args.days, args.local)
+    elif args.cmd == "variety":
+        from .variety import variety
+        variety(args.questions, args.understand, args.pause)
     elif args.cmd == "probe":
         from .probe import probe
         only = [int(n) for n in args.only.split(",")] if args.only else None
