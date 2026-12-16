@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 410" width="960" height="410" role="img" aria-labelledby="sys-t sys-d">
+  <title id="sys-t">System Architecture</title>
+  <desc id="sys-d">High-level system architecture: User connects to Streamlit App and RAG Engine, which queries PostgreSQL with pgvector and LLM APIs. Weekly GitHub Actions jobs sync RumX data into PostgreSQL.</desc>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <style>
+      .t { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .h1 { fill: #0F172A; font-size: 15px; font-weight: 700; }
+      .box-title { fill: #0F172A; font-size: 13px; font-weight: 600; }
+      .box-sub { fill: #475569; font-size: 11px; font-weight: 400; }
+      .group-lbl { fill: #64748B; font-size: 10.5px; font-weight: 600; letter-spacing: 0.6px; }
+      .edge { fill: #475569; font-size: 10.5px; font-weight: 500; }
+      .tag-llm { fill: #B45309; font-size: 10px; font-weight: 600; }
+      .tag-db { fill: #1D4ED8; font-size: 10px; font-weight: 600; }
+    </style>
+  </defs>
+
+  <!-- Clean white GitHub-friendly canvas -->
+  <rect x="0" y="0" width="960" height="410" rx="8" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+
+  <!-- Section header -->
+  <text x="28" y="34" class="t h1">System Overview</text>
+  <line x1="28" y1="46" x2="932" y2="46" stroke="#E2E8F0" stroke-width="1"/>
+
+  <!-- ==================== TOP ROW: REQUEST PATH ==================== -->
+  <!-- Subtle hosting group: Streamlit Community Cloud -->
+  <rect x="196" y="64" width="414" height="132" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="4 3"/>
+  <text x="210" y="83" class="t group-lbl">STREAMLIT CLOUD</text>
+
+  <!-- User -->
+  <rect x="28" y="102" width="120" height="74" rx="6" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="88" y="135" text-anchor="middle" class="t box-title">Browser</text>
+  <text x="88" y="153" text-anchor="middle" class="t box-sub">DE / EN chat</text>
+
+  <!-- Streamlit UI -->
+  <rect x="212" y="102" width="164" height="74" rx="6" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="294" y="131" text-anchor="middle" class="t box-title">Streamlit UI</text>
+  <text x="294" y="149" text-anchor="middle" class="t box-sub">Streaming · RumX links</text>
+  <text x="294" y="164" text-anchor="middle" class="t box-sub">Sources · Feedback</text>
+
+  <!-- RAG Engine -->
+  <rect x="418" y="102" width="176" height="74" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3"/>
+  <text x="506" y="131" text-anchor="middle" class="t box-title">RAG Engine</text>
+  <text x="506" y="149" text-anchor="middle" class="t box-sub">LlamaIndex · e5-small</text>
+  <text x="506" y="164" text-anchor="middle" class="t box-sub">NameIndex · Re-ranking</text>
+
+  <!-- LLM Providers -->
+  <rect x="706" y="92" width="226" height="94" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3"/>
+  <text x="819" y="116" text-anchor="middle" class="t box-title">LLM Providers</text>
+  <text x="819" y="135" text-anchor="middle" class="t box-sub">Gemini · Claude (fallback)</text>
+  <text x="819" y="151" text-anchor="middle" class="t box-sub">OpenAI (optional) · Ollama (local)</text>
+  <text x="819" y="170" text-anchor="middle" class="t tag-llm">Optional split model for Understand</text>
+
+  <!-- Request path arrows -->
+  <line x1="148" y1="139" x2="208" y2="139" stroke="#475569" stroke-width="1.4" marker-end="url(#arr)" marker-start="url(#arr)"/>
+  <line x1="376" y1="139" x2="414" y2="139" stroke="#475569" stroke-width="1.4" marker-end="url(#arr)" marker-start="url(#arr)"/>
+  <line x1="594" y1="139" x2="702" y2="139" stroke="#475569" stroke-width="1.4" marker-end="url(#arr)" marker-start="url(#arr)"/>
+  <text x="658" y="130" text-anchor="middle" class="t edge">JSON + stream</text>
+
+  <!-- ==================== BOTTOM ROW: INGESTION & DATABASE ==================== -->
+  <!-- RumX Website -->
+  <rect x="28" y="274" width="144" height="82" rx="6" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="100" y="304" text-anchor="middle" class="t box-title">RumX</text>
+  <text x="100" y="322" text-anchor="middle" class="t box-sub">~10k rum profiles</text>
+  <text x="100" y="338" text-anchor="middle" class="t box-sub">Reviews &amp; forum</text>
+
+  <!-- GitHub Actions Weekly Sync -->
+  <rect x="228" y="274" width="194" height="82" rx="6" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2"/>
+  <text x="325" y="302" text-anchor="middle" class="t box-title">GitHub Actions Sync</text>
+  <text x="325" y="320" text-anchor="middle" class="t box-sub">Weekly diff (Sat &amp; Sun)</text>
+  <text x="325" y="336" text-anchor="middle" class="t box-sub">Metadata update / re-embed</text>
+
+  <!-- PostgreSQL + pgvector (classic cylinder database shape) -->
+  <!-- Cylinder body + bottom ellipse -->
+  <path d="M 504 264 L 504 354 A 148 15 0 0 0 800 354 L 800 264 Z" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <!-- Cylinder top ellipse -->
+  <ellipse cx="652" cy="264" rx="148" ry="15" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="652" y="299" text-anchor="middle" class="t box-title">Neon PostgreSQL + pgvector</text>
+  <text x="652" y="318" text-anchor="middle" class="t box-sub">HNSW vectors · English FTS · JSON metadata</text>
+  <text x="652" y="336" text-anchor="middle" class="t tag-db">Rums · Forum · Crawl state · Usage &amp; feedback</text>
+
+  <!-- Ingestion arrows -->
+  <line x1="172" y1="315" x2="224" y2="315" stroke="#475569" stroke-width="1.4" marker-end="url(#arr)"/>
+  <text x="198" y="306" text-anchor="middle" class="t edge">crawl</text>
+
+  <line x1="422" y1="315" x2="500" y2="315" stroke="#475569" stroke-width="1.4" marker-end="url(#arr)"/>
+  <text x="461" y="306" text-anchor="middle" class="t edge">upsert</text>
+
+  <!-- Orthogonal connection: RAG Engine <-> PostgreSQL -->
+  <path d="M 506 176 L 506 218 L 652 218 L 652 246" fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#arr)" marker-start="url(#arr)"/>
+  <text x="579" y="210" text-anchor="middle" class="t edge">hybrid search + SQL</text>
+
+  <!-- Orthogonal connection: Streamlit UI -> PostgreSQL (quota & feedback, dashed) -->
+  <path d="M 294 176 L 294 236 L 584 236 L 584 248" fill="none" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+  <text x="410" y="250" text-anchor="middle" class="t edge">usage &amp; feedback</text>
+</svg>

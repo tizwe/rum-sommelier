@@ -19,16 +19,13 @@ Example questions:
 Every answer cites its sources (rum pages and forum threads), so each claim can be checked
 against what members actually wrote.
 
+## Architecture
+
+![Rum-Sommelier System Architecture](assets/arch_system.svg)
+
 ## How it works
 
-```mermaid
-flowchart LR
-    Q["Question + chat history"] --> U["UNDERSTAND (LLM)<br/>JSON: search query, intent,<br/>budget, strength, names ..."]
-    U --> S["Hybrid search<br/>e5 vectors + Postgres full text,<br/>reciprocal rank fusion"]
-    S --> R["Re-rank in code<br/>wishes vs. all rums"]
-    R --> C["Context per rum<br/>profile + best reviews<br/>+ forum threads"]
-    C --> A["Answer LLM<br/>with citations"]
-```
+![Query & Two-Stage RAG Pipeline](assets/arch_query.svg)
 
 **Ingest.** Each rum becomes two documents: a *profile* (facts, ratings, awards and RumX's
 own taste summary, labelled as such) and its *member reviews*. Reviews are packed into
@@ -67,6 +64,10 @@ given are dropped, and an answer in the wrong language is written again.
 - **Re-ranking over hard filters.** A misread wish only changes the order, never empties
   the result. Stated limits ("unter 40 €", "mindestens 55 %") are still strict as long as
   some rums meet them; if none do, the answer says so.
+- **Varied picks.** Among rums that score almost the same, the next pick is the one least
+  like those already chosen (distillery, country, cane juice or molasses, aged or not), so
+  a list of good deals isn't five white agricoles in a row. A clearly better rum always
+  stays ahead.
 - **Names are looked up, not searched.** "Smith & Cross oder Wray & Nephew?" finds Jamaican
   overproofs in general by meaning. Named rums are matched by the words of all ~10,000
   names, weighted by how rare each word is (IDF).
@@ -88,6 +89,9 @@ follow-ups across several messages and language switches. Each question also lis
 time per step and which safety nets fired (a JSON retry, a repaired citation ...), so a
 prompt change that leans on them more shows up. `--questions FILE` runs your own list,
 `--bare` asks the same model without RAG for comparison.
+
+`python -m rumrag variety` asks 40 different recommendation questions and counts how often
+each rum is picked, to see whether a few bottles come up for everything.
 
 ## Keeping the data current
 
@@ -131,11 +135,12 @@ RumX's `robots.txt` allows.
 | `rumrag/scrape.py`, `scrape_forum.py` | Fetch rum pages and forum threads |
 | `rumrag/ingest.py` | Documents, chunking, embeddings, pgvector |
 | `rumrag/update.py`, `.github/workflows/update.yml` | Weekly update of prices, reviews, rums and forum threads |
+| `.github/workflows/keepalive.yml` | Opens the demo every 6 hours so that it doesn't fall asleep |
 | `rumrag/wishes.py` | The UNDERSTAND prompt, parsing its JSON, re-ranking |
 | `rumrag/sommelier.py` | Retrieval, context building, answer prompt, citation repair |
 | `rumrag/names.py` | Finding rums by name |
 | `rumrag/awards.py` | RumX Community Awards from the profiles |
-| `rumrag/probe.py` | Test runs with fixed question sets |
+| `rumrag/probe.py`, `variety.py` | Test runs with fixed question sets; how varied the picks are |
 | `rumrag/setup.py`, `config.py`, `models.py` | Embedding model, LLM providers, database |
 | `app.py` | Streamlit chat app |
 

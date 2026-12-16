@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 424" width="1000" height="424" role="img" aria-labelledby="rag-t rag-d">
+  <title id="rag-t">Query and Two-Stage RAG Pipeline</title>
+  <desc id="rag-d">Step-by-step query flow: Question to LLM Understand step, then Stage 1 hybrid search and exact code lookups, soft re-ranking, Stage 2 deep context assembly, and streamed cited answer.</desc>
+  <defs>
+    <marker id="arr2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr2m" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#94A3B8"/>
+    </marker>
+    <style>
+      .t { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+      .h1 { fill: #0F172A; font-size: 15px; font-weight: 700; }
+      .box-title { fill: #0F172A; font-size: 12.5px; font-weight: 600; }
+      .box-sub { fill: #475569; font-size: 11px; font-weight: 400; }
+      .group-lbl { fill: #64748B; font-size: 10px; font-weight: 600; letter-spacing: 0.6px; }
+      .edge { fill: #475569; font-size: 10.5px; font-weight: 500; }
+      .legend { fill: #475569; font-size: 10.5px; font-weight: 500; }
+      .step { fill: #64748B; font-size: 10px; font-weight: 700; letter-spacing: 0.5px; }
+    </style>
+  </defs>
+
+  <!-- Clean white GitHub-friendly canvas -->
+  <rect x="0" y="0" width="1000" height="424" rx="8" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+
+  <!-- Header + minimal legend -->
+  <text x="28" y="34" class="t h1">Query &amp; Two-Stage RAG Pipeline</text>
+
+  <rect x="752" y="21" width="12" height="12" rx="3" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>
+  <text x="770" y="31" class="t legend">LLM call</text>
+  <rect x="836" y="21" width="12" height="12" rx="3" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.2"/>
+  <text x="854" y="31" class="t legend">Python / SQL</text>
+
+  <line x1="28" y1="46" x2="972" y2="46" stroke="#E2E8F0" stroke-width="1"/>
+
+  <!-- ==================== ROW 1: INPUT -> UNDERSTAND -> STAGE 1 ==================== -->
+  <!-- 0. Input -->
+  <rect x="28" y="84" width="144" height="82" rx="6" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="100" y="112" text-anchor="middle" class="t box-title">Question</text>
+  <text x="100" y="130" text-anchor="middle" class="t box-sub">DE / EN message</text>
+  <text x="100" y="146" text-anchor="middle" class="t box-sub">+ history &amp; wishes</text>
+
+  <!-- Arrow Input -> Understand -->
+  <line x1="172" y1="125" x2="212" y2="125" stroke="#475569" stroke-width="1.4" marker-end="url(#arr2)"/>
+
+  <!-- 1. Understand (LLM #1) -->
+  <rect x="216" y="76" width="218" height="98" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3"/>
+  <text x="230" y="95" class="t step">1 · UNDERSTAND (LLM)</text>
+  <text x="230" y="116" class="t box-sub">English search query + JSON:</text>
+  <text x="230" y="133" class="t box-sub">intent, budget, ABV, age, origin,</text>
+  <text x="230" y="150" class="t box-sub">names, awards, relative steps</text>
+
+  <!-- Fast-exit branch (down from Understand, cleanly above the Row-2 connector bus) -->
+  <line x1="325" y1="174" x2="325" y2="204" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#arr2m)"/>
+  <text x="333" y="193" class="t edge">off-topic / unclear</text>
+  <rect x="236" y="208" width="178" height="42" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>
+  <text x="325" y="226" text-anchor="middle" class="t box-title">Direct Reply (LLM)</text>
+  <text x="325" y="241" text-anchor="middle" class="t box-sub">skips database search</text>
+
+  <!-- Arrow Understand -> Stage 1 -->
+  <line x1="434" y1="125" x2="484" y2="125" stroke="#475569" stroke-width="1.4" marker-end="url(#arr2)"/>
+  <text x="459" y="116" text-anchor="middle" class="t edge">wishes</text>
+
+  <!-- 2. Stage 1 group (Hybrid Search + Exact Lookups) -->
+  <rect x="488" y="62" width="484" height="148" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="4 3"/>
+  <text x="504" y="81" class="t group-lbl">2 · STAGE 1 — CANDIDATE RETRIEVAL (~20 RUMS)</text>
+
+  <!-- Stage 1A: Hybrid Search -->
+  <rect x="504" y="94" width="218" height="100" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.2"/>
+  <text x="518" y="115" class="t box-title">Hybrid Search (RRF)</text>
+  <text x="518" y="135" class="t box-sub">• e5 vectors (HNSW iterative)</text>
+  <text x="518" y="152" class="t box-sub">• Postgres FTS (no common words)</text>
+  <text x="518" y="169" class="t box-sub">• Best chunk per rum + forum</text>
+
+  <!-- Stage 1B: Exact Lookups -->
+  <rect x="738" y="94" width="218" height="100" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.2"/>
+  <text x="752" y="115" class="t box-title">Exact Code &amp; SQL</text>
+  <text x="752" y="135" class="t box-sub">• NameIndex (10k rum lookup)</text>
+  <text x="752" y="152" class="t box-sub">• RumX Community Awards</text>
+  <text x="752" y="169" class="t box-sub">• Superlatives &amp; review counts</text>
+
+  <!-- ==================== ROW 2: RE-RANK -> STAGE 2 -> ANSWER ==================== -->
+  <!-- Connector Stage 1 -> Re-Rank (routed cleanly at y=270 below Direct Reply) -->
+  <path d="M 730 210 L 730 270 L 162 270 L 162 292" fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#arr2)"/>
+
+  <!-- 3. Re-Ranking -->
+  <rect x="28" y="296" width="268" height="100" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3"/>
+  <text x="42" y="316" class="t step">3 · RE-RANKING</text>
+  <text x="42" y="336" class="t box-sub">• Hard limits first (budget, origin, ABV …)</text>
+  <text x="42" y="353" class="t box-sub">• Scored vs. full catalog, not just top 20</text>
+  <text x="42" y="370" class="t box-sub">• Diversity on ties + step-up tip</text>
+
+  <!-- Arrow Re-Rank -> Stage 2 -->
+  <line x1="296" y1="346" x2="356" y2="346" stroke="#475569" stroke-width="1.4" marker-end="url(#arr2)"/>
+  <text x="326" y="337" text-anchor="middle" class="t edge">top N</text>
+
+  <!-- 4. Stage 2 Context Assembly -->
+  <rect x="360" y="296" width="276" height="100" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3"/>
+  <text x="374" y="316" class="t step">4 · STAGE 2 — CONTEXT ASSEMBLY</text>
+  <text x="374" y="336" class="t box-sub">• Full profile + key facts in words</text>
+  <text x="374" y="353" class="t box-sub">• Best-matching member reviews</text>
+  <text x="374" y="370" class="t box-sub">• Relevant forum threads (in order)</text>
+
+  <!-- Arrow Stage 2 -> Answer -->
+  <line x1="636" y1="346" x2="696" y2="346" stroke="#475569" stroke-width="1.4" marker-end="url(#arr2)"/>
+  <text x="666" y="337" text-anchor="middle" class="t edge">evidence</text>
+
+  <!-- 5. Answer (LLM #2) -->
+  <rect x="700" y="296" width="272" height="100" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3"/>
+  <text x="714" y="316" class="t step">5 · STREAMED ANSWER (LLM)</text>
+  <text x="714" y="336" class="t box-sub">• Live streaming with RumX links</text>
+  <text x="714" y="353" class="t box-sub">• Citation repair &amp; language check</text>
+  <text x="714" y="370" class="t box-sub">• Grounded sources table below</text>
+</svg>
