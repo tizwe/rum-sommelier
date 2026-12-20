@@ -96,22 +96,30 @@ def numbers(r: dict) -> dict:
                                 == "Spirit drink on a rum base"),
             "spiced": int("Spiced rum" in style),
             "distillery": r.get("distillery") or "",  # to count tasting notes by distillery
+            # RumX's AI-written list of weak points. The answer model gets to read it (see
+            # sommelier._context), but it is not embedded: only rums with many reviews have
+            # one, and a search over such texts favours them
+            "criticised": r.get("criticised") or "",
             **split(r.get("reviews") or [])}
 
 
 SPLIT = ["experts", "experts_n", "beginners", "beginners_n"]
 NUMBERS = ["abv", "age", "ratings", "material", "sugar", "spirit_drink", "spiced",
-           "distillery", *SPLIT]
+           "distillery", "criticised", *SPLIT]
 # the context heading puts these in words (see sommelier._context)
 HIDDEN_FROM_LLM = ["age", "ratings", "material", "sugar", "spirit_drink", "spiced",
-                   "distillery", *SPLIT]
+                   "distillery", "criticised", *SPLIT]
+
+
+NOTES_HEAD = "RumX summary of all members' tasting notes (written by RumX):"
 
 
 def rum_documents(r: dict) -> list[Document]:
     """Two documents per rum, so the sommelier can fetch review evidence separately:
 
-    - profile: facts, ratings, awards, plus RumX's own summary of all tasting notes (labelled
-      as such, so the LLM can tell it apart from what single members wrote)
+    - profile: facts, ratings, awards, plus the notes members mention most (counted by RumX).
+      RumX's AI-written summaries ("Perfect for ...", pros) stay out: only rums with many
+      reviews have them, so the search preferred those
     - reviews: the individual member reviews
     """
     p, specs, origin = r["props"], r.get("specs", {}), r.get("origin", {})
@@ -144,16 +152,8 @@ def rum_documents(r: dict) -> list[Document]:
     if r.get("critics"):
         lines.append("Expert scores: " + "; ".join(f"{c['name']} {c['rating']}/10"
                                                     for c in r["critics"] if c.get("rating")))
-    summary = {
-        "In short": f"{r['takeaway']}. {r.get('narrative') or ''}".strip() if r.get("takeaway") else None,
-        "Perfect for": r.get("perfect_for"),
-        "Most mentioned notes": ", ".join(r.get("notes") or []),
-        "Members praise": r.get("praised"),
-        "Members criticise": r.get("criticised"),
-    }
-    summary = [f"{k}: {v}" for k, v in summary.items() if v]
-    if summary:  # only rums with enough tasting notes have one
-        lines += ["", "RumX summary of all members' tasting notes (written by RumX):", *summary]
+    if r.get("notes"):  # only rums with enough tasting notes have them
+        lines += ["", NOTES_HEAD, "Most mentioned notes: " + ", ".join(r["notes"])]
 
     meta = {
         "kind": "rum",

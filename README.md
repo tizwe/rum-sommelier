@@ -27,8 +27,8 @@ against what members actually wrote.
 
 ![Query & Two-Stage RAG Pipeline](assets/arch_query.svg)
 
-**Ingest.** Each rum becomes two documents: a *profile* (facts, ratings, awards and RumX's
-own taste summary, labelled as such) and its *member reviews*. Reviews are packed into
+**Ingest.** Each rum becomes two documents: a *profile* (facts, ratings, awards and the
+notes members mention most) and its *member reviews*. Reviews are packed into
 chunks whole, so every chunk starts with who wrote it, their rating and how experienced
 they are. Numbers like price, alcohol content, age and number of ratings are stored as
 metadata, not embedded: embeddings can't compare numbers.

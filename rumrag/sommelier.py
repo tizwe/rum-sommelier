@@ -33,7 +33,7 @@ from . import config
 from .setup import engine, load_index, make_llm
 from .wishes import (ANCHOR, LIMITS, MIN_RATINGS, NORMAL_PRICE, RUM_MIN_ABV, STEP_UP, VALUE_NEAR,
                      Population, Wishes, diverse, format_history,
-                     looks_german, parse_wishes, rank, understand_prompt)
+                     looks_german, parse_wishes, rank, sweetness, understand_prompt)
 
 log = logging.getLogger("rum-sommelier")
 
@@ -45,8 +45,8 @@ log = logging.getLogger("rum-sommelier")
 PROMPT = PromptTemplate(
     "You are a friendly, honest rum sommelier chatting with a rum lover: plain-spoken, "
     "never flattering or gushing.\n"
-    "RumX data (each rum has a heading with its id and key facts, then its profile, with a "
-    "summary that RumX wrote from all members' tasting notes, and maybe member reviews; "
+    "RumX data (each rum has a heading with its id and key facts, then its profile, with the "
+    "notes members mention most and what they criticise, and maybe member reviews; "
     "forum threads have ids starting with F):\n"
     "---------------------\n{context_str}\n---------------------\n"
     "Conversation so far:\n{history}\n\n"
@@ -76,8 +76,8 @@ PROMPT = PromptTemplate(
 )
 
 # How to use member reviews: only for messages about particular rums (see PROMPT).
-REVIEWS = (" Back up what you say about taste with the member reviews, treat the RumX "
-           "summary as an overview, and mention disagreement only where it matters for the "
+REVIEWS = (" Back up what you say about taste with the member reviews, treat the most "
+           "mentioned notes and points of criticism as an overview, and mention disagreement only where it matters for the "
            "choice, not every single dissenting voice. Reviews and posts "
            "mark experienced and newer members: weigh experienced voices more "
            "(for beginners, beginners' impressions count too), but bring up a reviewer's "
@@ -445,7 +445,7 @@ LEVEL_MIN = 30
 # or maker (else the neighbours of Stroh 80 would just be other Stroh bottlings by name).
 CHARACTER = ("Style", "Style & occasion", "Alcohol Content", "Base Material",
              "Distillation Method", "Aroma Profile", "Taste Profile", "Finish Profile",
-             "Most mentioned notes", "Perfect for")
+             "Most mentioned notes")
 TAGS = ("Aroma Profile", "Taste Profile", "Finish Profile", "Most mentioned notes")
 # A pick whose match with the question is below this share of the best pick's counts as
 # weak: its place goes to a rum similar to the best one (see Sommelier._similar).
@@ -569,6 +569,9 @@ def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
                         if advised and ref in advised else "")]
             if g["profile"]:
                 lines += ["Profile:", *g["profile"]]
+            # a profile stored before the summaries were left out still has the line itself
+            if m.get("criticised") and not any("Members criticise:" in t for t in g["profile"]):
+                lines.append(f"Members criticise: {m['criticised']}")
             if g["reviews"]:
                 lines += ["Member reviews:", *g["reviews"]]
         blocks.append("\n".join(lines))
@@ -1090,7 +1093,7 @@ class Sommelier:
         step("context")
         nodes: list[NodeWithScore] = []
         for ref in picked + ([step_up] if step_up else []):
-            # Stage 2: profile (facts + RumX summary) and the best-fitting reviews of this rum
+            # Stage 2: profile (facts, counted notes) and the best-fitting reviews of this rum
             profile = self._search(query, [_eq("ref", ref), _eq("part", "profile")], 3)
             nodes += sorted(profile, key=lambda n: n.node.start_char_idx or 0)  # reading order
             # A general question only needs the rum as an example: its profile is enough,
@@ -1439,7 +1442,17 @@ class Sommelier:
                 f"coalesce((metadata_->>'age')::float, 0), "
                 f"coalesce((metadata_->>'ratings')::float, 0) FROM data_{config.TABLE} "
                 "WHERE metadata_->>'kind' = 'rum' AND metadata_->>'part' = 'profile'")).all()
+            # read from the profile text, so no new metadata field and no new embedding
+            notes = conn.execute(text(
+                "SELECT metadata_->>'ref', substring(text from 'Taste Profile: ([^\n]*)'), "
+                "substring(text from 'Finish Profile: ([^\n]*)'), metadata_->>'sugar' "
+                f"FROM data_{config.TABLE} "
+                "WHERE metadata_->>'kind' = 'rum' AND metadata_->>'part' = 'profile'")).all()
         db.dispose()
+        sweet: dict[str, float] = {}
+        for ref, taste, finish, sugar in notes:  # a long profile has several chunks
+            if level := sweetness(taste, finish, sugar):
+                sweet[ref] = max(sweet.get(ref, 0.0), level)
         countries = {c.lower(): c for _, c, *_ in rows if c}
         offer = [row for row in rows if row[2]]  # the rums one can buy, as for the prices
         return countries, Population(
@@ -1451,7 +1464,8 @@ class Sommelier:
              for ref, _, p, a, r, y, _ in rows},
             ages=sorted(y for *_, y, _ in offer if y),
             counts=sorted(c for *_, c in offer),
-            most_rated=[row[0] for row in sorted(offer, key=lambda row: -row[6])[:200]])
+            most_rated=[row[0] for row in sorted(offer, key=lambda row: -row[6])[:200]],
+            sweet=sweet)
 
     def _pick(self, query: QueryBundle, rum_filters: list[MetadataFilter], wishes: Wishes,
               n_rums: int, candidates: int, avoid: set[str] = frozenset(),

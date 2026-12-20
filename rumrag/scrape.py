@@ -2,7 +2,7 @@
 
 Reads the public sitemap, fetches product pages one by one (default: 1 request / 1.5 s)
 and keeps the Schema.org JSON-LD `Product` block (facts, rating, price) plus the parts
-only the visible page has: all written reviews, origin, RumX's taste summary.
+only the visible page has: all written reviews, origin, the notes members mention most.
 robots.txt allows /rums/ pages and declares `ai-input=yes`.
 
 The scraped data stays local (data/ is git-ignored): reviews belong to their authors.
@@ -79,10 +79,10 @@ def extract_page_info(html: str) -> dict:
     """Things only the visible page has (none of this is in the JSON-LD block):
 
     - origin tiles + spec sheet: distillery / bottler, all styles ("Aged rum, Unsweetened")
-    - RumX's taste summary: one-line takeaway, short narrative, style & occasion
-    - most mentioned notes, "Perfect for ...", pros/cons summarised from all tasting notes
+    - style & occasion, most mentioned notes, what members criticise
     - share of ratings that are "Good" or better
-    Rums with only a few reviews have no summary; those fields stay None.
+    RumX's other AI-written texts (takeaway, "Perfect for ...", praise) are not read (see
+    ingest.rum_documents). Rums with only a few reviews have no criticism or notes; those fields stay None.
     """
     soup = BeautifulSoup(html, "html.parser")
     text = lambda el: el.get_text(" ", strip=True) if el else None  # noqa: E731
@@ -105,10 +105,6 @@ def extract_page_info(html: str) -> dict:
         if role in info["specs"]:
             info["origin"].setdefault(role, info["specs"][role])
 
-    info["takeaway"] = text(soup.select_one(".pdp-taste__takeaway"))
-    info["narrative"] = text(soup.select_one(".pdp-taste__narrative"))
-    if (info["narrative"] or "").startswith("First impression from"):
-        info["narrative"] = None  # a filler for rums without a summary: only lists the aromas
     facts = {text(div.find("dt")): div.find_all("a") for div in soup.select(".pdp-taste__facts > div")}
     occasion = [SERVE.get(text(a), text(a)) for key in ("Style", "Serve") for a in facts.get(key, [])]
     info["occasion"] = ", ".join(occasion) or None
@@ -116,13 +112,10 @@ def extract_page_info(html: str) -> dict:
     notes = soup.find(class_="pdp-taste-view__notes")
     notes = "".join(map(str, notes.contents)) if notes else ""
     info["notes"] = [n.strip() for n in notes.split(",") if n.strip()]
-    lead = text(soup.select_one(".pdp-glance__lead")) or ""
-    info["perfect_for"] = (lead.removeprefix("Perfect for").strip()
-                           if lead.startswith("Perfect for") else None)
     for group in soup.select(".pdp-glance__say > div"):
         head = text(group.find("p"))
-        if head in ("Praised", "Criticised"):
-            info[head.lower()] = " · ".join(text(li) for li in group.find_all("li"))
+        if head == "Criticised":
+            info["criticised"] = " · ".join(text(li) for li in group.find_all("li"))
     # "90% good or better" is only shown when it is flattering: otherwise add up the bars
     good = re.search(r"(\d+)% good or better", text(soup.select_one(".pdp-reviews__counts")) or "")
     bars = [float(m.group(1)) for button in soup.select(".pdp-reviews__bars button")

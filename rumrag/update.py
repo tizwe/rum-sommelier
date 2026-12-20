@@ -1,7 +1,7 @@
 """Keeps the database up to date without a new ingest. GitHub Actions runs it every
 night (.github/workflows/update.yml).
 
-Prices change every week, reviews and RumX's summaries now and then, and new rums appear.
+Prices change every week, reviews and tasting notes now and then, and new rums appear.
 Each run fetches the rum pages that were checked longest ago, new ones first, until its time
 is up (rums without a current offer only every two weeks), and changes only what changed:
 
@@ -52,8 +52,7 @@ SHRINK = 0.5
 # something is missing there, RumX changed its layout, and the run stops before it replaces
 # good chunks with poorer ones (as on 2026-12-20, when only the JSON-LD data was left).
 LAYOUT_CHECK = ("RX4", "RX43", "RX251")
-EXPECTED = ("takeaway", "narrative", "occasion", "notes", "perfect_for", "praised", "criticised",
-            "share_good", "country", "rating")
+EXPECTED = ("occasion", "notes", "criticised", "share_good", "country", "rating")
 BATCH = 50  # rums per database write of new numbers and check times
 FORUM_TIME = 30 * 60  # seconds the forum may take after the rums' time is up
 NOT_METADATA = ("_node_content", "_node_type", "doc_id", "document_id", "ref_doc_id", "part")
