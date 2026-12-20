@@ -1,9 +1,9 @@
-"""Keeps the database up to date without a new ingest. GitHub Actions runs it on two nights
-every weekend (.github/workflows/update.yml).
+"""Keeps the database up to date without a new ingest. GitHub Actions runs it every
+night (.github/workflows/update.yml).
 
 Prices change every week, reviews and RumX's summaries now and then, and new rums appear.
 Each run fetches the rum pages that were checked longest ago, new ones first, until its time
-is up (rums without a current offer only every second weekend), and changes only what changed:
+is up (rums without a current offer only every two weeks), and changes only what changed:
 
 - price, rating and the other numbers: written into the chunks' metadata. They are not part
   of the embedded text, so the vectors stay valid.
@@ -39,7 +39,7 @@ TABLE = f"data_{config.TABLE}"
 CHECKS = "page_checks"  # ref ("RX43" or "F18995"), name, version (forum only), checked, sold_out
 NEVER = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # A rum without a current offer (44 % of them, mostly sold out) has no price to change and
-# rarely new reviews: it is checked every second weekend only (13 days leave a day's slack).
+# rarely new reviews: it is checked every two weeks only (13 days leave a day's slack).
 SOLD_OUT_EVERY = timedelta(days=13)
 # A chunk's embedded text starts with the rum's name and country, so when RumX renames a rum
 # (Plantation -> Planteray) all its chunks are embedded again. The rating is in there too, but

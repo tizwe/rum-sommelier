@@ -1,13 +1,12 @@
-# Brings the database up to date with RumX every weekend (see rumrag/update.py).
-# Two nights, because a GitHub job may run at most 6 hours and a full pass over all rum
-# pages, with polite pauses, takes longer. Each run checks the pages that waited longest,
-# so the second night continues where the first stopped.
+# Brings the database up to date with RumX every night (see rumrag/update.py).
+# Short runs with long pauses: about 1,700 rum pages a night, so every rum with an offer is
+# checked every four to five days. Each run checks the pages that waited longest, so a night
+# continues where the last one stopped.
 name: Update database
 
 on:
-  schedule:  # times in UTC: 23:00 is midnight in Vienna (1:00 in summer)
-    - cron: "0 23 * * 6"  # Saturday night
-    - cron: "0 23 * * 0"  # Sunday night
+  schedule:  # UTC: 1:17 in Vienna (2:17 in summer); GitHub delays jobs at the full hour most
+    - cron: "17 0 * * *"
   workflow_dispatch:  # the "Run workflow" button, e.g. to try it with a few pages
     inputs:
       limit:
@@ -21,7 +20,7 @@ concurrency:  # never two runs writing at once
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 350  # 5 h of rum pages, the forum, setup
+    timeout-minutes: 180  # 2 h of rum pages, the forum, setup
     env:
       PGHOST: ${{ secrets.PGHOST }}
       PGPORT: "5432"
@@ -53,4 +52,4 @@ jobs:
         run: |
           export NLTK_DATA="$HOME/nltk_data"
           mkdir -p -m 700 "$NLTK_DATA"
-          python -m rumrag update ${LIMIT:+--limit "$LIMIT"}
+          python -m rumrag update --hours 2 --delay 3 ${LIMIT:+--limit "$LIMIT"}
