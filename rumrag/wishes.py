@@ -40,7 +40,7 @@ UNDERSTAND = PromptTemplate(
     '"reference": [], "dislike": "", "rums": [], '
     '"max_price": null, "min_price": null, "around_price": null, "price": null, "rating": null, "min_rating": null, "min_abv": null, "max_abv": null, '
     '"strength": null, "count": null, "sold_out": false, "buyable": false, "countries": [], "not_countries": [], "material": null, '
-    '"min_age": null, "age": null, "popular": false, "forum": false, "variety": false, "steps": {}, "unsweetened": false, "not_sweet": false, "real_rum": false, "cooking": false, "use": "", "award": "", "superlative": null, "note_by": [], "levels_by": null, "unhandled": ""}\n'
+    '"min_age": null, "age": null, "popular": false, "forum": false, "variety": false, "steps": {}, "unsweetened": false, "tastes": [], "real_rum": false, "cooking": false, "use": "", "award": "", "superlative": null, "note_by": [], "levels_by": null, "unhandled": ""}\n'
     "- new_request: true if the new message asks for something new compared with the request "
     "behind the last answer (another taste, style, use or occasion, or another rum to compare "
     "with), even if it also says \"zu teuer\" or \"stattdessen\"; false if it only adjusts or "
@@ -146,10 +146,23 @@ UNDERSTAND = PromptTemplate(
     "- unsweetened: true if they want rum without added sugar (\"ungesüßt\", \"ohne "
     "Zucker\", \"ohne Zusätze\"), else false. A taste wish like \"nicht süß\" alone is no "
     "reason.\n"
-    "- not_sweet: true if the rum should not TASTE sweet, or less sweet than another "
-    "(\"nicht süß\", \"nichts Süßes\", \"trocken\", \"weniger süß\", \"Don Papa ist mir zu "
-    "süß\"); false if they only rule out added sugar (that is unsweetened), want it sweet, "
-    "or only ask whether a rum is sweet.\n"
+    "- tastes: every taste, smell or mouthfeel they want, do not want or ask about, one entry "
+    "each, as {\"words\": [...], \"wish\": \"want\" | \"avoid\" | \"ask\"}. words: how "
+    "English reviews write it, with the adjective, the noun and close variants, and the "
+    "German word; only words for this taste itself, never for its opposite or for a style or "
+    "country. \"nicht holzig\" -> {\"words\": [\"woody\", \"wood\", \"oak\", \"oaky\", "
+    "\"holzig\"], \"wish\": \"avoid\"}; \"mit Banane\" -> {\"words\": [\"banana\", "
+    "\"banane\"], \"wish\": \"want\"}; \"trocken\", \"nicht süß\", \"weniger süß\", "
+    "\"Don Papa ist mir zu süß\" -> {\"words\": [\"sweet\", \"sweetness\", \"sugary\", "
+    "\"syrupy\", \"süß\"], \"wish\": \"avoid\"}; a broad "
+    "word needs the notes reviewers use for it, \"fruchtig\" -> [\"fruity\", \"fruit\", "
+    "\"pineapple\", \"mango\", \"citrus\", \"apple\", \"berries\", \"fruchtig\"]; "
+    "\"Ist der rauchig?\" -> \"ask\". "
+    "Added sugar alone (\"ungesüßt\", \"ohne Zucker\") is unsweetened, no taste. Also "
+    "\"nicht scharf\", \"mild\" and \"nichts Künstliches\" (artificial, synthetic; not "
+    "chemical, which is a natural ester note). Only what they say themselves: none for a use "
+    "or a style (\"Mai Tai\", \"Jamaika\"), none for "
+    "\"gut\" or \"besonders\"; else [].\n"
     "- real_rum: true if they rule out spirit drinks on a rum base or spiced rum (\"echter "
     "Rum\", \"keine Spirituose\", \"kein Spiced\") or want to move away from sweet rums "
     "(\"weg von Don Papa\", \"nicht mehr so süß\": spirit drinks are mostly sweetened), "
@@ -279,6 +292,7 @@ UNIT = {"alcohol": 0.1, "age": 1.0, "rating": 0.1}  # the smallest step; prices 
 # step brought 41.3 % and 47 % ones), but only preferred: among few, already strong rums any
 # stronger one will do (see aim). "Schwächer" aims no lower than the EU minimum for rum.
 STEP = {"alcohol": 5.0}
+VERY_STRONG = 60.0  # % alcohol, see rank()
 RUM_MIN_ABV = 37.5  # EU minimum for rum (Regulation 2019/787)
 NOUN = {"price": "price", "alcohol": "alcohol content", "age": "age", "rating": "rating"}
 NEAT = re.compile(r"\b(neat|sip)", re.I)  # use "sipping neat": real rum first, see rank()
@@ -327,9 +341,10 @@ class Wishes:
     max_age: float | None = None
     max_rating: float | None = None
     unsweetened: bool = False     # "ohne Zucker": only rums RumX tags unsweetened
-    # "nicht süß": a taste, not an ingredient. Unsweetened rums can taste sweet too (from the
-    # cask, from fruit), so this lowers the score of sweet ones (see sweetness) and rules out none
-    not_sweet: bool = False
+    # "nicht süß", "mit Banane", "ist der rauchig?": [{"words": ["sweet", ...], "wish":
+    # "want" | "avoid" | "ask"}], counted over all reviews of the candidates (see tastes.py).
+    # A taste, not an ingredient: unsweetened rums can taste sweet too, so it rules out none
+    tastes: list[dict] = field(default_factory=list)
     real_rum: bool = False        # "echter Rum": no spirit drinks on a rum base, no spiced rum
     min_price: float | None = None  # "über 50 €": a lower price limit
     forum: bool = False           # asks what the forum says: search it more widely
@@ -345,6 +360,12 @@ class Wishes:
     # want rums like them
     dislike: str = ""
 
+    def less(self) -> list[str]:
+        """The tastes a rum they compare with has too much of ("Don Papa ist mir zu süß"):
+        the rest of its character may stay."""
+        return [word for taste in self.tastes if self.reference and taste["wish"] == "avoid"
+                for word in taste["words"]]
+
     def carry(self) -> dict:
         """The wishes to hand to the next message (UNDERSTAND's "Wishes behind the last
         answer"), in UNDERSTAND's own fields, only those that are set. From the chat text alone,
@@ -352,7 +373,7 @@ class Wishes:
         follow-up ("und etwas stärker?")."""
         keep = ("intent", "query", "max_price", "min_price", "price", "rating", "min_rating",
                 "min_abv", "max_abv", "strength", "count", "sold_out", "buyable", "countries", "not_countries", "material",
-                "min_age", "age", "popular", "variety", "unsweetened", "not_sweet", "real_rum", "cooking",
+                "min_age", "age", "popular", "variety", "unsweetened", "tastes", "real_rum", "cooking",
                 "use", "award", "reference", "dislike", "superlative")
         carried = {key: getattr(self, key) for key in keep if getattr(self, key)}
         if self.anchored:  # not a budget the user named
@@ -523,17 +544,27 @@ class Wishes:
             parts.append("wants a popular rum that many members rated")
         if self.variety:
             parts.append("wants rums that differ from each other")
-        if self.reference and self.dislike:
+        if self.reference and self.dislike and self.less():
+            parts.append(f"finds {' and '.join(self.reference)} too {self.less()[0]}: the rest "
+                         "of its character may stay, so a moderate step away from it suits them "
+                         "better than the opposite extreme")
+        elif self.reference and self.dislike:
             parts.append(f"wants something different from {' and '.join(self.reference)}")
         elif self.reference:
             parts.append(f"wants rums similar in character to {' and '.join(self.reference)} "
                          "(what each shares with it is in its heading)")
         if self.unsweetened:
             parts.append("wants rum without added sugar")
-        if self.not_sweet:
-            parts.append("wants a rum that does not taste sweet (a matter of taste: rum without "
-                         "added sugar can taste sweet too). If a rum you suggest does taste "
-                         "sweet by its notes, say so")
+        for taste in self.tastes:
+            if taste["wish"] != "ask":
+                parts.append(f"wants a rum that {'tastes' if taste['wish'] == 'want' else 'does not taste'}"
+                             f" {taste['words'][0]}")
+        if self.tastes:
+            parts.append("for each rum the notes say how many of ALL its reviews mention that "
+                         "taste: judge by that rather than by single reviews, and if members "
+                         "disagree or a rum you suggest misses the wish, say so. In the answer "
+                         "put it in words (\"only a few find it sweet\"), with at most one such "
+                         "number in the whole answer and no percentages")
         if self.real_rum:
             parts.append("wants real rum, no spirit drink on a rum base or spiced rum")
         for what, way in self.steps.items():
@@ -672,7 +703,7 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
                   popular=data.get("popular") is True, forum=data.get("forum") is True,
                   variety=data.get("variety") is True, min_price=min_price,
                   unsweetened=data.get("unsweetened") is True,
-                  not_sweet=data.get("not_sweet") is True,
+                  tastes=_tastes(data.get("tastes")),
                   real_rum=data.get("real_rum") is True, buyable=data.get("buyable") is True,
                   dislike=data["dislike"].strip()[:80] if isinstance(data.get("dislike"), str)
                   else "",
@@ -691,6 +722,12 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
 SUPERLATIVE_BY = ("rating", "alcohol", "age", "price", "experts", "value")
 
 
+def _words(raw) -> list[str]:
+    return list(dict.fromkeys(
+        n.strip().lower() for n in (raw if isinstance(raw, list) else []) if isinstance(n, str)
+        and re.fullmatch(r"[^\W\d_][^\W\d_ -]*(?:[ -][^\W\d_]+){0,3}", n.strip())))
+
+
 def _note_by(raw) -> list[dict]:
     """At most three notes, each as words that are safe in a database pattern (letters,
     spaces, hyphens)."""
@@ -699,11 +736,22 @@ def _note_by(raw) -> list[dict]:
         if not (isinstance(ask, dict) and ask.get("by") in ("country", "distillery")
                 and isinstance(ask.get("notes"), list)):
             continue
-        notes = [n.strip().lower() for n in ask["notes"]
-                 if isinstance(n, str) and re.fullmatch(r"[^\W\d_][^\W\d_ -]*(?:[ -][^\W\d_]+){0,3}", n.strip())]
+        notes = _words(ask["notes"])
         if notes:
-            asks.append({"notes": list(dict.fromkeys(notes))[:6], "by": ask["by"]})
+            asks.append({"notes": notes[:6], "by": ask["by"]})
     return asks[:3]
+
+
+def _tastes(raw) -> list[dict]:
+    """At most four tastes, each as words that are safe in a pattern (see _note_by)."""
+    tastes = []
+    for taste in raw if isinstance(raw, list) else []:
+        if not (isinstance(taste, dict) and taste.get("wish") in ("want", "avoid", "ask")):
+            continue
+        words = _words(taste.get("words"))
+        if words:
+            tastes.append({"words": words[:12], "wish": taste["wish"]})
+    return tastes[:4]
 
 
 def _superlative(raw) -> dict[str, str]:
@@ -743,7 +791,6 @@ class Population:
     ages: list[float] = field(default_factory=list)    # with an offer, where known
     counts: list[float] = field(default_factory=list)  # how many rated each, with an offer
     most_rated: list[str] = field(default_factory=list)  # refs with an offer, most ratings first
-    sweet: dict[str, float] = field(default_factory=dict)  # ref -> sweetness, only where > 0
 
     def value(self, price: float, rating: float) -> tuple[float, float, float] | None:
         """How the rating compares with rums at a similar price (80 % to 125 % of it): the
@@ -793,22 +840,6 @@ class Population:
             return None
         return ((self.quantile(self.abvs, 0.75), 100.0) if wish == "high"
                 else (0.01, self.quantile(self.abvs, 0.25)))
-
-
-# what RumX calls it when members taste sweetness itself; "Caramel" or "Vanilla" say nothing
-# about it, and "Sugarcane" is the grassy note of agricole
-SWEET = {"sweet", "sugar", "syrupy"}
-
-
-def sweetness(taste: str | None, finish: str | None, sugar: str | None) -> float:
-    """How sweet a rum tastes by RumX's counted notes: 1 if sweetness is among the main notes on
-    the palate, half if only in the finish, and half more if RumX tags it sweetened (the tag
-    does not say how much sugar, so alone it counts less than the taste). 0 = not sweet or
-    unknown: missing notes are no reason to mark a rum down."""
-    def named(notes: str | None) -> bool:
-        return any(note.strip().lower() in SWEET for note in (notes or "").split(","))
-    return (1.0 if named(taste) else 0.5 if named(finish) else 0.0) \
-        + (0.5 if sugar == "sweetened" else 0.0)
 
 
 def _price_fit(price: float, prices: list[float], w: Wishes) -> float | None:
@@ -867,7 +898,8 @@ def diverse(order: list[str], score: dict[str, float], meta: dict[str, dict], ne
 def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
          n: int, population: Population | None = None,
          fits: dict[str, float] | None = None,
-         listed: bool = False) -> tuple[list[str], str | None]:
+         listed: bool = False,
+         tastes: dict[str, tuple[float, float]] | None = None) -> tuple[list[str], str | None]:
     """Order the candidates by relevance plus wishes. Returns the n best and, if the user
     named a budget, the best rum slightly above it (the "a bit more" option, or None).
     fits: per rum, how well it meets wishes the metadata cannot measure (the use they named,
@@ -876,6 +908,8 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
     listed: the candidates are a ranked list they asked about (an award category, with the
     places as relevance): the defaults that stand in for unstated wishes (normal prices,
     good ratings, a cheaper option) would reorder the list, so only stated wishes count."""
+    tastes = tastes or {}  # per rum: how well it meets the wanted tastes and how much it has
+    # of the unwanted ones, over all its reviews (see Sommelier._taste_fit)
     fits = fits or {}
     price = {ref: meta[ref].get("price_eur") or 0 for ref in relevance}  # 0 = no offer
     rating = {ref: meta[ref].get("rating") or 0 for ref in relevance}    # 0 = not rated
@@ -902,12 +936,19 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
     normal_price = max(NORMAL_PRICE, w.min_price or 0)
     poor_rating = all_ratings[int(POOR_BELOW * (len(all_ratings) - 1))] if all_ratings else 0
 
+    unwanted_named = any(t["wish"] == "avoid" for t in w.tastes) and not (
+        w.strength == "high" or w.min_abv or w.steps.get("alcohol") == "more" or w.cooking or listed)
+
     def score(ref: str) -> float:
         # 0..1: how well its texts match the question, relative to the other candidates
         s = (relevance[ref] - low) / (high - low) if high > low else 1.0
         s += WEIGHT * fits.get(ref, 0.0)
-        if w.not_sweet:
-            s -= WEIGHT * pop.sweet.get(ref, 0.0)
+        want, unwanted = tastes.get(ref, (0.0, 0.0))
+        s += WEIGHT * (want - unwanted)
+        # "Not sweet, not woody" is met best by raw high-proof distillates: a 93 % one came up in
+        # 5 of 10 runs. Nobody who only names tastes means that, unless they ask for strong rum.
+        if unwanted_named and abv[ref] > VERY_STRONG:
+            s -= WEIGHT * min((abv[ref] - VERY_STRONG) / 15, 1.0)
         fit = _price_fit(price[ref], all_prices, w)
         if fit is not None:
             s += WEIGHT * fit
@@ -1022,8 +1063,8 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
     if w.max_price:
         within = [r for r in ordered if 0 < price[r] <= w.max_price]
         above = [r for r in ordered if w.max_price < price[r] <= w.max_price * STEP_UP]
-        if w.not_sweet:  # the tip is optional, so never one that misses the wish
-            above = [r for r in above if not pop.sweet.get(r)]
+        # the tip is optional, so never one that clearly misses a taste wish
+        above = [r for r in above if tastes.get(r, (0, 0))[1] < 0.5]
         # nothing within budget: the cheapest candidates, the answer says that they cost more
         picked = best(within) or sorted((r for r in ordered if price[r]), key=price.get)[:n] \
             or ordered[:n]

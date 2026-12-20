@@ -48,11 +48,16 @@ still come as an "a few euros more" tip. "Cheap" or "strong" are measured agains
 not just the candidates. If a forum thread matches the question, the rums its members
 recommend join the candidates, so the answer can pass on their advice with real bottles.
 
-**Answer.** For each picked rum the model gets its profile and the reviews that fit the
-question best, grouped under one heading with the key facts in words. The answer streams
-in as it is written and is checked as it goes: citations are repaired and moved next to the
-rum's name, which the app turns into a link to the rum's RumX page; ids the model was not
-given are dropped, and an answer in the wrong language is written again.
+Tastes ("nicht holzig", "mit Banane") are counted over *all* reviews of each candidate and
+compared with what is usual for a rum, because a search for "dry rum" mostly finds the
+reviews that say dry.
+
+**Answer.** For each picked rum the model gets its profile, how many members mention the
+taste asked for, and a mix of reviews: the best match, one that contradicts the wish (if
+any) and a typical one. They are grouped under one heading with the key facts in words. The
+answer streams in as it is written and is checked as it goes: citations are repaired and
+moved next to the rum's name, which the app turns into a link to the rum's RumX page; ids
+the model was not given are dropped, and an answer in the wrong language is written again.
 
 ## Design decisions
 
@@ -134,9 +139,10 @@ RumX's `robots.txt` allows.
 | --- | --- |
 | `rumrag/scrape.py`, `scrape_forum.py` | Fetch rum pages and forum threads |
 | `rumrag/ingest.py` | Documents, chunking, embeddings, pgvector |
-| `rumrag/update.py`, `.github/workflows/update.yml` | Weekly update of prices, reviews, rums and forum threads |
+| `rumrag/update.py`, `.github/workflows/update.yml` | Nightly update of prices, reviews, rums and forum threads |
 | `.github/workflows/keepalive.yml` | Opens the demo every 6 hours so that it doesn't fall asleep |
 | `rumrag/wishes.py` | The UNDERSTAND prompt, parsing its JSON, re-ranking |
+| `rumrag/tastes.py` | Counting tastes over all reviews of a rum |
 | `rumrag/sommelier.py` | Retrieval, context building, answer prompt, citation repair |
 | `rumrag/names.py` | Finding rums by name |
 | `rumrag/awards.py` | RumX Community Awards from the profiles |

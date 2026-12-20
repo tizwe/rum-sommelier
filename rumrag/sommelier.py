@@ -24,7 +24,7 @@ from dataclasses import dataclass, replace
 from llama_index.core import PromptTemplate, QueryBundle, Settings
 from sqlalchemy import event
 from llama_index.core.llms import LLM
-from llama_index.core.schema import NodeWithScore
+from llama_index.core.schema import NodeWithScore, TextNode
 from llama_index.core.vector_stores import FilterOperator, MetadataFilter, MetadataFilters
 
 from .awards import PLACES, WINNERS, Awards
@@ -33,7 +33,8 @@ from . import config
 from .setup import engine, load_index, make_llm
 from .wishes import (ANCHOR, LIMITS, MIN_RATINGS, NORMAL_PRICE, RUM_MIN_ABV, STEP_UP, VALUE_NEAR,
                      Population, Wishes, diverse, format_history,
-                     looks_german, parse_wishes, rank, sweetness, understand_prompt)
+                     looks_german, parse_wishes, rank, understand_prompt)
+from . import tastes as T
 
 log = logging.getLogger("rum-sommelier")
 
@@ -486,7 +487,8 @@ def _shared(anchor: dict[str, str], anchor_meta: dict, other: dict[str, str],
 def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
              population: Population | None = None,
              similar: dict[str, str] | None = None,
-             advised: dict[str, str] | None = None) -> str:
+             advised: dict[str, str] | None = None,
+             tasted: dict[str, list[str]] | None = None) -> str:
     """The notes for the LLM, grouped by rum: one heading with id and key facts in words
     ("no current offer" rather than price_eur 0), then its profile, then its reviews. Raw
     metadata in front of every chunk costs tokens and needs rules to explain it, and a model
@@ -572,6 +574,7 @@ def _context(nodes: list[NodeWithScore], compare: frozenset[str] = frozenset(),
             # a profile stored before the summaries were left out still has the line itself
             if m.get("criticised") and not any("Members criticise:" in t for t in g["profile"]):
                 lines.append(f"Members criticise: {m['criticised']}")
+            lines += (tasted or {}).get(ref, [])
             if g["reviews"]:
                 lines += ["Member reviews:", *g["reviews"]]
         blocks.append("\n".join(lines))
@@ -727,6 +730,10 @@ def _recommended_in(chunks: list[NodeWithScore]) -> list[str]:
     return list(dict.fromkeys(rums))
 
 
+# "Like A, but less sweet": the bonus for a rum that is aged as A is, and how many points
+# more alcohol than A cost a full wish
+KEEP = 0.5
+KEEP_ABV = 15.0
 FORUM = 0.5  # a rum the matching forum thread recommends: half as much as a stated wish
 
 
@@ -742,6 +749,7 @@ class Sommelier:
         self.awards = Awards.from_db()
         # countries as RumX writes them (for "aus Guyana"), all prices and alcohol contents
         self.countries, self.population = self._stats()
+        self._usual_reviews: list[tuple[str, str, float]] = []  # see _taste_counts
         self.common = self._common()  # words too common for keyword search (see _keywords)
         self._llm = None  # the configured model, built on first use (see ask)
         self.last_timing: dict[str, tuple[float, int]] = {}  # see _timed
@@ -899,7 +907,8 @@ class Sommelier:
     def ask(self, question: str, history: list[tuple[str, str]] | None = None,
             max_price: float | None = None, min_rating: float | None = None,
             min_price: float | None = None, include_sold_out: bool = False, n_rums: int = 3,
-            reviews_per_rum: int = 2, forum_k: int = 1, candidates: int = 20,
+            reviews_per_rum: int = 3, mixed: bool = True, forum_k: int = 1,
+            candidates: int = 20,
             llm: LLM | None = None,
             progress: Callable[[str], None] | None = None, previous: dict | None = None,
             understood: dict | None = None,
@@ -1082,7 +1091,9 @@ class Sommelier:
                    if wishes.use else None)
             like = (list(dict.fromkeys(refs[0] for refs in
                                        (self.names.find(name, 1) for name in wishes.reference)
-                                       if refs))[:2] if not wishes.dislike else [])
+                                       if refs))[:2]
+                    # "Don Papa ist mir zu süß": only that taste has to go, see _pick
+                    if not wishes.dislike or wishes.less() else [])
             picked, step_up, similar = self._pick(query, rum_filters, wishes, n_rums,
                                                   candidates, avoid, use, like, examples,
                                                   advised)
@@ -1092,6 +1103,12 @@ class Sommelier:
 
         step("context")
         nodes: list[NodeWithScore] = []
+        shown = picked + ([step_up] if step_up else [])
+        tasted: dict[str, list[str]] = {}  # "8 of 40 reviews mention sweet" for the notes
+        counts = self._taste_counts(shown, wishes)
+        for ref, found in counts.items():
+            tasted[ref] = [
+                c.describe(taste["words"][0]) for taste, c in zip(wishes.tastes, found) if c.n]
         for ref in picked + ([step_up] if step_up else []):
             # Stage 2: profile (facts, counted notes) and the best-fitting reviews of this rum
             profile = self._search(query, [_eq("ref", ref), _eq("part", "profile")], 3)
@@ -1115,6 +1132,8 @@ class Sommelier:
                     if best:
                         sides[best.node.node_id] = best
                 nodes += sides.values()
+            elif mixed and k > 2:
+                nodes += self._mixed_reviews(query, reviews, k, wishes, counts.get(ref, []))
             else:
                 nodes += self._search(query, reviews, k)
         nodes += forum_nodes
@@ -1139,7 +1158,8 @@ class Sommelier:
         if advised:
             _fired("forum_rums")
         fields = dict(context_str=counted + _context(nodes, frozenset(compare),
-                                                     self.population, similar, advised),
+                                                     self.population, similar, advised,
+                                                     tasted),
                       history=format_history(history),
                       task=TASKS[wishes.intent].format(
                           # "4 Rums": "at most 4" let the model stop at two
@@ -1442,17 +1462,7 @@ class Sommelier:
                 f"coalesce((metadata_->>'age')::float, 0), "
                 f"coalesce((metadata_->>'ratings')::float, 0) FROM data_{config.TABLE} "
                 "WHERE metadata_->>'kind' = 'rum' AND metadata_->>'part' = 'profile'")).all()
-            # read from the profile text, so no new metadata field and no new embedding
-            notes = conn.execute(text(
-                "SELECT metadata_->>'ref', substring(text from 'Taste Profile: ([^\n]*)'), "
-                "substring(text from 'Finish Profile: ([^\n]*)'), metadata_->>'sugar' "
-                f"FROM data_{config.TABLE} "
-                "WHERE metadata_->>'kind' = 'rum' AND metadata_->>'part' = 'profile'")).all()
         db.dispose()
-        sweet: dict[str, float] = {}
-        for ref, taste, finish, sugar in notes:  # a long profile has several chunks
-            if level := sweetness(taste, finish, sugar):
-                sweet[ref] = max(sweet.get(ref, 0.0), level)
         countries = {c.lower(): c for _, c, *_ in rows if c}
         offer = [row for row in rows if row[2]]  # the rums one can buy, as for the prices
         return countries, Population(
@@ -1464,8 +1474,7 @@ class Sommelier:
              for ref, _, p, a, r, y, _ in rows},
             ages=sorted(y for *_, y, _ in offer if y),
             counts=sorted(c for *_, c in offer),
-            most_rated=[row[0] for row in sorted(offer, key=lambda row: -row[6])[:200]],
-            sweet=sweet)
+            most_rated=[row[0] for row in sorted(offer, key=lambda row: -row[6])[:200]])
 
     def _pick(self, query: QueryBundle, rum_filters: list[MetadataFilter], wishes: Wishes,
               n_rums: int, candidates: int, avoid: set[str] = frozenset(),
@@ -1614,7 +1623,7 @@ class Sommelier:
         like_fields: dict[str, dict[str, str]] = {}
         anchors: dict[str, tuple[dict[str, str], dict]] = {}
         for anchor in like:
-            own, anchor_meta, bundle = self._character(anchor, query)
+            own, anchor_meta, bundle = self._character(anchor, query, wishes.less())
             if not bundle:
                 continue
             anchors[anchor] = own, anchor_meta
@@ -1639,6 +1648,20 @@ class Sommelier:
         fits = dict(use_fit)
         for ref, fit_ in _spread(like_score).items():
             fits[ref] = fits.get(ref, 0.0) + fit_
+        # "Wie Don Papa, nur weniger süß": penalising sweetness alone favours whatever is not
+        # sweet, even an unaged 63 % Jamaican. What they did not complain about should stay:
+        # aged like the rum they know, and not much stronger (milder is no problem).
+        if wishes.less() and anchors:
+            known = [m for _, m in anchors.values()]
+            strongest = max(m.get("abv") or 0 for m in known)
+            stronger = bool(wishes.strength == "high" or wishes.min_abv
+                            or wishes.steps.get("alcohol") == "more")
+            aged = any(m.get("age") for m in known) and wishes.age != "young"
+            for ref in relevance:
+                over = (meta[ref].get("abv") or 0) - strongest
+                fits[ref] = (fits.get(ref, 0.0) + (KEEP if aged and meta[ref].get("age") else 0)
+                             - (min(over / KEEP_ABV, 1.0) if strongest and over > 0
+                                and not stronger else 0))
         # Rums the forum thread recommends (El Dorado 12 as the step after Don Papa) are
         # rarely among the best text matches. Those that pass the filters (budget, sold out)
         # join like the rums found for the use, and the advice counts like half a wish.
@@ -1671,7 +1694,8 @@ class Sommelier:
                 for ref, fit_ in place_fit.items():
                     fits[ref] = fits.get(ref, 0.0) + fit_
         picked, step_up = rank(relevance, meta, wishes, n_rums, self.population, fits,
-                               listed=bool(places) and ranked)
+                               listed=bool(places) and ranked,
+                               tastes=self._taste_fit(list(relevance), wishes, meta))
         if anchors:
             notes = {}
             for ref in picked + ([step_up] if step_up else []):
@@ -1706,13 +1730,93 @@ class Sommelier:
         picked = keep + alike + weak[:len(weak) - len(alike)]
         return picked, (step_up if step_up not in picked else None), similar
 
-    def _character(self, ref: str, query: QueryBundle
+    def _mixed_reviews(self, query: QueryBundle, filters: list[MetadataFilter], k: int,
+                       wishes: Wishes, counts: list[T.Count]) -> list[NodeWithScore]:
+        """k pieces of reviews for one rum. The best matches alone confirm the wish ("dry rum"
+        finds who calls it dry), so one is the voice that contradicts it, if there is one, and
+        one a typical review: rated closest to the rum's average, the longest of those."""
+        found = self._search(query, filters, 30)
+        if len(found) <= k:
+            return found  # the LLM reads all there is
+        nodes, rest = found[:k - 2], found[k - 2:]
+        meta = found[0].node.metadata
+
+        def add(head: str, text: str) -> None:
+            if not any(text in n.node.get_content() for n in nodes):
+                nodes.append(NodeWithScore(node=TextNode(text=head + text, metadata=meta)))
+
+        for taste, c in zip(wishes.tastes, counts):
+            if len(nodes) < k - 1 and (voice := T.counter_voice(c, taste["wish"])):
+                add(*voice)
+        if len(nodes) < k - 1:
+            nodes.append(rest[0])
+        typical = [r for n in rest for r in T.reviews_of(n.node.get_content())
+                   if not any(r[1] in m.node.get_content() for m in nodes)]
+        if typical:
+            near = min(abs(r[2] - meta["rating"]) for r in typical)
+            add(*max((r for r in typical if abs(r[2] - meta["rating"]) <= near + 0.3),
+                     key=lambda r: len(r[1]))[:2])
+        return nodes
+
+    def _taste_counts(self, refs: list[str], wishes: Wishes) -> dict[str, list[T.Count]]:
+        """For each rum and each taste in the wishes: how many of all its reviews mention it."""
+        if not (refs and wishes.tastes):
+            return {}
+        from sqlalchemy import text
+        with self.index.vector_store._engine.connect() as conn:
+            if not self._usual_reviews:  # a twelfth of all rums shows what is usual
+                self._usual_reviews = [r for chunk, in conn.execute(text(
+                    f"SELECT text FROM data_{config.TABLE} WHERE metadata_->>'part' = 'reviews' "
+                    "AND hashtext(metadata_->>'ref') % 12 = 0")) for r in T.reviews_of(chunk)]
+            rows = conn.execute(text(
+                f"SELECT metadata_->>'ref', metadata_->>'part', text FROM data_{config.TABLE} "
+                "WHERE metadata_->>'kind' = 'rum' AND metadata_->>'ref' = ANY(:refs)"),
+                {"refs": refs}).all()
+        texts: dict[tuple[str, str], list[str]] = {}
+        for ref, part, chunk in rows:
+            texts.setdefault((ref, part), []).append(chunk)
+        counts: dict[str, list[T.Count]] = {ref: [] for ref in refs}
+        for taste in wishes.tastes:
+            words = T.pattern(taste["words"])
+            usual = sum(T.mentions(body, words)[0] > 0 for _, body, _ in self._usual_reviews) \
+                / max(len(self._usual_reviews), 1)
+            for ref in refs:
+                counts[ref].append(T.count(texts.get((ref, "reviews"), []), words, usual,
+                                           "\n".join(texts.get((ref, "profile"), []))))
+        return counts
+
+    def _taste_fit(self, refs: list[str], wishes: Wishes, meta: dict[str, dict]
+                   ) -> dict[str, tuple[float, float]]:
+        """Per rum for rank(): the mean level of the wanted tastes (the search already looks for
+        them, so together they count as one wish) and the sum of the unwanted ones."""
+        if not any(t["wish"] != "ask" for t in wishes.tastes):
+            return {}
+        sweetened = {ref: meta[ref].get("sugar") == "sweetened" for ref in refs}
+        fit = {}
+        for ref, counts in self._taste_counts(refs, wishes).items():
+            level = {"want": [], "avoid": [], "ask": []}
+            for taste, c in zip(wishes.tastes, counts):
+                level[taste["wish"]].append(c.level())
+            fit[ref] = (sum(level["want"]) / max(len(level["want"]), 1), sum(level["avoid"]))
+            if sweetened.get(ref) and any(t["wish"] == "avoid" and "sweet" in t["words"]
+                                          for t in wishes.tastes):
+                # RumX's tag does not say how much sugar, so it counts less than the taste
+                fit[ref] = (fit[ref][0], fit[ref][1] + 0.5)
+        return fit
+
+    def _character(self, ref: str, query: QueryBundle, less: list[str] = ()
                    ) -> tuple[dict[str, str], dict, QueryBundle | None]:
         """A rum's character fields (style, strength, aromas, what members note; not its
-        name or maker), its metadata, and those fields as a query to find similar rums."""
+        name or maker), its metadata, and those fields as a query to find similar rums.
+        less: tastes they want less of; notes that name them are left out."""
         chunks = self._search(query, [_eq("ref", ref), _eq("part", "profile")], 3)
         own = _fields("\n".join(n.node.get_content() for n in
                                 sorted(chunks, key=lambda n: n.node.start_char_idx or 0)))
+        if less:  # "Sweet & dessert", "Sweetened", "Caramel, Sweet" -> "Caramel"
+            own = {k: ", ".join(note for note in v.split(", ")
+                                if not any(word in note.lower() for word in less))
+                   for k, v in own.items()}
+            own = {k: v for k, v in own.items() if v}
         if not own:
             return {}, {}, None
         text = "\n".join(f"{k}: {v}" for k, v in own.items())
@@ -1747,7 +1851,8 @@ class Sommelier:
                  if k not in fields.get(ref, {})})
         if not relevance:
             return [], {}
-        alike, _ = rank(relevance, meta, wishes, n, self.population)
+        alike, _ = rank(relevance, meta, wishes, n, self.population,
+                        tastes=self._taste_fit(list(relevance), wishes, meta))
         name = f"{anchor_meta.get('name', anchor)} [{anchor}]"
         return alike, {ref: name + (": " + "; ".join(shared) if (shared := _shared(
             own, anchor_meta, fields.get(ref, {}), meta[ref])) else "") for ref in alike}
