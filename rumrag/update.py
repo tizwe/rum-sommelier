@@ -48,6 +48,12 @@ EMBEDDED = ("name", "country")
 # A page that lost more than half its text is suspicious: RumX rarely deletes reviews, but a
 # changed page layout makes the scraper miss them. The old chunks are kept (see _replace).
 SHRINK = 0.5
+# Much-reviewed rums whose pages have everything the scraper reads. They are read first: if
+# something is missing there, RumX changed its layout, and the run stops before it replaces
+# good chunks with poorer ones (as on 2026-12-20, when only the JSON-LD data was left).
+LAYOUT_CHECK = ("RX4", "RX43", "RX251")
+EXPECTED = ("takeaway", "narrative", "occasion", "notes", "perfect_for", "praised", "criticised",
+            "share_good", "country", "rating")
 BATCH = 50  # rums per database write of new numbers and check times
 FORUM_TIME = 30 * 60  # seconds the forum may take after the rums' time is up
 NOT_METADATA = ("_node_content", "_node_type", "doc_id", "document_id", "ref_doc_id", "part")
@@ -94,6 +100,7 @@ class Updater:
         resting = {r for r, when, sold_out in rows
                    if sold_out and when > datetime.now(timezone.utc) - SOLD_OUT_EVERY}
         ref = {url: "RX" + re.search(r"/rums/(\d+)/", url).group(1) for url in urls}
+        self._check_layout(client, {ref[url]: url for url in urls}, delay)
         # never checked first (False sorts before True), then the longest ago
         todo = sorted((url for url in urls if ref[url] not in resting),
                       key=lambda url: (ref[url] in checked, checked.get(ref[url], NEVER)))
@@ -111,6 +118,21 @@ class Updater:
                     raise SystemExit("most pages fail: RumX is down or refuses this runner")
             time.sleep(delay)
         self._save()
+
+    def _check_layout(self, client: httpx.Client, urls: dict[str, str], delay: float) -> None:
+        for ref in LAYOUT_CHECK:
+            resp = fetch(client, urls[ref]) if ref in urls else None
+            r = read_rum(resp.text, urls[ref]) if resp is not None and resp.status_code == 200 else None
+            if not r:
+                raise SystemExit(f"{ref} could not be read: RumX down, or changed?")
+            missing = [k for k in EXPECTED if not r.get(k)]
+            # the JSON-LD has at most 10 reviews, without their authors' experience
+            if sum(bool(rv.get("author_reviews")) for rv in r["reviews"]) <= 10:
+                missing.append("reviews")
+            if missing:
+                raise SystemExit(f"{ref}: no {', '.join(missing)} found on the page. Did RumX "
+                                 "change its page layout? Nothing was changed; check scrape.py")
+            time.sleep(delay)
 
     def _rum(self, client: httpx.Client, url: str, ref: str) -> None:
         resp = fetch(client, url)

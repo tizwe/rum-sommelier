@@ -19,6 +19,8 @@ from bs4 import BeautifulSoup
 SITEMAP = "https://rumx.com/en/sitemap-rums.xml"
 UA = "rum-rag/0.1 (non-commercial hobby project; polite crawler: one request at a time, with pauses)"
 OUT = Path("data/rums.jsonl")
+# the page shortens the serving styles that RumX's filters (and our chunks) name in full
+SERVE = {"Neat": "Sipping neat", "Cocktails": "Cocktails & mixing"}
 
 
 def product_urls(client: httpx.Client) -> list[str]:
@@ -40,31 +42,35 @@ def extract_product(html: str) -> dict | None:
 
 
 def extract_reviews(html: str) -> list[dict]:
-    """All written reviews rendered on the page (<article class="pdp-review">).
+    """All written reviews rendered on the page (<article class="pdp-report">, RumX's layout
+    since December 2026; the critics' cards share that class and are left out).
 
     The JSON-LD block only carries the 10 newest reviews, some cut off with "…";
     the HTML has every review with text, in full.
     """
     soup = BeautifulSoup(html, "html.parser")
     reviews = []
-    for card in soup.select("article.pdp-review"):
-        body = card.select_one(".pdp-review__body")
+    for card in soup.select("article.pdp-report:not(.pdp-critic)"):
+        body = card.select_one(".pdp-report__text")
         if not body or not body.get_text(strip=True):
             continue
         rating = card.get("data-rx-rating")  # e.g. "80" = 8.0/10
-        # author experience: "334 reviews" in the meta line, forum username in the profile link
-        who = card.select_one("a.pdp-review__who-link")
-        user = re.search(r"/u/([^/]+)", who["href"]).group(1) if who and who.get("href") else None
-        meta = card.select_one(".pdp-review__meta")
-        count = re.search(r"([\d,.]+)\s+reviews?", meta.get_text(" ")) if meta else None
+        # author experience: "180 rums rated" under the name; forum username in the profile link
+        who = card.select_one(".pdp-report__who")
+        link = who.select_one('a[href*="/u/"]') if who else None
+        user = re.search(r"/u/([^/]+)", link["href"]).group(1) if link else None
+        about = who.get_text(" ") if who else ""
+        count = re.search(r"([\d,.]+)\s+rums?\s+rated", about)
+        foot = card.select_one(".pdp-report__foot")
+        likes = re.search(r"([\d,.]+)\s+found this helpful", foot.get_text(" ")) if foot else None
         reviews.append({
             "text": body.get_text(" ", strip=True),
             "rating": int(rating) / 10 if rating and rating.isdigit() else None,
             "date": card.get("data-rx-date"),
-            "likes": int(card.get("data-rx-likes") or 0),
+            "likes": int(re.sub(r"[,.]", "", likes.group(1))) if likes else 0,
             "author": user,
             "author_reviews": int(re.sub(r"[,.]", "", count.group(1))) if count else None,
-            "top_voice": "pdp-review--top-voice" in (card.get("class") or []),
+            "top_voice": "Top voice" in about,
         })
     return reviews
 
@@ -101,21 +107,28 @@ def extract_page_info(html: str) -> dict:
 
     info["takeaway"] = text(soup.select_one(".pdp-taste__takeaway"))
     info["narrative"] = text(soup.select_one(".pdp-taste__narrative"))
-    style = soup.select_one(".pdp-taste__style")
-    info["occasion"] = ", ".join(text(a) for a in style.find_all("a")) if style else None
-    info["notes"] = [text(li) for li in soup.select(".pdp-glance__chips li")]
-    info["perfect_for"] = None
-    for pair in soup.select(".pdp-glance__pair"):
-        head = pair.find("b")
-        if head and text(head) == "Perfect for":
-            info["perfect_for"] = text(pair).removeprefix("Perfect for").strip()
-    for row in soup.select(".pdp-reviews__proscons-row p"):
-        head = row.find("b")
-        if head:
-            key = "praised" if "praise" in text(head) else "criticised"
-            info[key] = text(row).replace(text(head), "").strip()
-    good = re.search(r"(\d+)% rate it", soup.get_text(" "))
-    info["share_good"] = int(good.group(1)) if good else None
+    if (info["narrative"] or "").startswith("First impression from"):
+        info["narrative"] = None  # a filler for rums without a summary: only lists the aromas
+    facts = {text(div.find("dt")): div.find_all("a") for div in soup.select(".pdp-taste__facts > div")}
+    occasion = [SERVE.get(text(a), text(a)) for key in ("Style", "Serve") for a in facts.get(key, [])]
+    info["occasion"] = ", ".join(occasion) or None
+    # inside a <template>: select() does not look in there and get_text() skips its text
+    notes = soup.find(class_="pdp-taste-view__notes")
+    notes = "".join(map(str, notes.contents)) if notes else ""
+    info["notes"] = [n.strip() for n in notes.split(",") if n.strip()]
+    lead = text(soup.select_one(".pdp-glance__lead")) or ""
+    info["perfect_for"] = (lead.removeprefix("Perfect for").strip()
+                           if lead.startswith("Perfect for") else None)
+    for group in soup.select(".pdp-glance__say > div"):
+        head = text(group.find("p"))
+        if head in ("Praised", "Criticised"):
+            info[head.lower()] = " · ".join(text(li) for li in group.find_all("li"))
+    # "90% good or better" is only shown when it is flattering: otherwise add up the bars
+    good = re.search(r"(\d+)% good or better", text(soup.select_one(".pdp-reviews__counts")) or "")
+    bars = [float(m.group(1)) for button in soup.select(".pdp-reviews__bars button")
+            if int((button.get("data-rx-range") or "0").split("-")[0]) >= 70
+            and (m := re.search(r"width:\s*([\d.]+)%", str(button)))]
+    info["share_good"] = int(good.group(1)) if good else round(sum(bars)) if bars else None
     return info
 
 
