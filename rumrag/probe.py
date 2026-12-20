@@ -5,17 +5,20 @@ The file is meant for reading through, to find weak spots in the prompt and the 
     python -m rumrag probe --provider gemini --model gemini-3.8-flash@low
     python -m rumrag probe --questions my-questions.py   # your own list, same format
     python -m rumrag probe --bare ...   # the same questions to the model alone, to compare
+    python -m rumrag probe --nur-auswahl ...   # only which rums are picked, no answer model
 
 Results go to data/probe/ (git-ignored, because they quote reviews).
 """
 import ast
 import os
+import re
 import time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
 from . import config
+from . import sommelier as sommelier_module
 from .setup import is_busy, make_llm
 from .sommelier import FIRED, Sommelier
 
@@ -154,6 +157,45 @@ def _ask_bare(question: str, history: list, llm) -> str:
     return _retry(lambda: llm.chat(messages).message.content or "").strip()
 
 
+def _picks_only(sommelier: Sommelier):
+    """Replace the answer model by a stub that only names the rums the ranking picked, like
+    "Ich empfehle dir Name [RX1] und Name [RX2]". The search, the ranking and the citations
+    run as in the app; the answer, which costs the most, is not written. The stub still
+    cites the picks, so follow-ups ("der zweite", "billiger", "stärker") work from them.
+    Off-topic replies and clarifying questions are still written, by the first step's model
+    (short and rare). Returns a function that puts everything back."""
+    picked: list[str] = []
+    ask, pick, complete = sommelier.ask, sommelier._pick, sommelier_module._complete
+
+    def fresh(*args, **kwargs):  # no picks left over from the question before
+        picked.clear()
+        return ask(*args, **kwargs)
+
+    def record(*args, **kwargs):
+        result = pick(*args, **kwargs)
+        picked[:] = list(result[0]) + ([result[1]] if result[1] else [])
+        return result
+
+    def stub(llm, prompt, stream=None, **fields) -> str:
+        context = " ".join(str(v) for v in fields.values())
+        names = dict(re.findall(r"### \[(RX\d+)\] (.+?) \(", context))
+        refs = [r for r in picked if r in names] or list(names)
+        rums = [f"{names[r]} [{r}]" for r in refs]
+        if not rums:
+            return "-"
+        if str(fields.get("language", "")).startswith("German"):
+            return "Ich empfehle dir " + " und ".join([", ".join(rums[:-1]), rums[-1]]
+                                                      if len(rums) > 1 else rums) + "."
+        return "I suggest " + " and ".join([", ".join(rums[:-1]), rums[-1]]
+                                           if len(rums) > 1 else rums) + "."
+
+    sommelier.ask, sommelier._pick, sommelier_module._complete = fresh, record, stub
+
+    def restore():
+        sommelier.ask, sommelier._pick, sommelier_module._complete = ask, pick, complete
+    return restore
+
+
 def load_questions(path: str) -> list:
     """A list in the same format as QUESTIONS, from a file ("QUESTIONS = [...]" or just the
     list). It is read as a plain Python value, never run as code."""
@@ -169,21 +211,28 @@ def load_questions(path: str) -> list:
 
 def probe(provider: str | None = None, model: str | None = None, only: list[int] | None = None,
           pause: float | None = None, questions_file: str | None = None,
-          understand: str | None = None, bare: bool = False, lean: bool = False) -> Path:
+          understand: str | None = None, bare: bool = False, lean: bool = False,
+          picks_only: bool = False) -> Path:
     """understand: "provider:model" for the first step (message -> wishes), "same" for the
     answer's model; default UNDERSTAND_LLM from .env, like the app.
     bare: ask the model alone (see _ask_bare); needs no database.
-    lean: the first step without the rules added for a small model (see wishes.PATCHES)."""
+    lean: the first step without the rules added for a small model (see wishes.PATCHES).
+    picks_only: no answer model, only the first step calls a model (see _picks_only)."""
     if lean:
         os.environ["UNDERSTAND_PROMPT"] = "lean"
     cases = load_questions(questions_file) if questions_file else QUESTIONS
     provider = provider or config.LLM_PROVIDER
-    llm = make_llm(provider, model)
-    model_name = getattr(llm, "model", model or "?")
     pair = (None if understand == "same" else tuple(understand.split(":", 1))
             if understand and ":" in understand else config.UNDERSTAND_LLM)
-    understand_llm = make_llm(*pair) if pair and not bare else None
-    if understand_llm:
+    if picks_only:  # the first step's model also stands in as "the" model
+        pair = pair or (provider, model)
+        provider = pair[0]
+    llm = make_llm(*pair) if picks_only else make_llm(provider, model)
+    model_name = getattr(llm, "model", model or "?")
+    understand_llm = (llm if picks_only else make_llm(*pair)) if pair and not bare else None
+    if picks_only:
+        model_name = f"nur Auswahl, kein Antwortmodell · Verstehen: {model_name}"
+    elif understand_llm:
         model_name += f" · Verstehen: {getattr(understand_llm, 'model', pair[1])}"
     if bare:
         model_name += " · ohne RAG (kein Systemprompt, keine Datenbank)"
@@ -192,11 +241,25 @@ def probe(provider: str | None = None, model: str | None = None, only: list[int]
     # free cloud tiers allow only a few requests per minute; every question needs two
     pause = pause if pause is not None else (0 if provider == "ollama" else 10)
     sommelier = None if bare else Sommelier()
+    restore = _picks_only(sommelier) if picks_only and sommelier else None
 
-    name = ("-ohne-rag" if bare else "") + ("-lean" if lean else "") + (f"-{Path(questions_file).stem}" if questions_file
-                                            else "")
+    name = (("-ohne-rag" if bare else "") + ("-auswahl" if picks_only else "")
+            + ("-lean" if lean else "")
+            + (f"-{Path(questions_file).stem}" if questions_file else ""))
     out = Path("data/probe") / f"probe-{datetime.now():%Y%m%d-%H%M}-{provider}{name}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        _write(out, cases, only, provider, model_name, pause, bare, sommelier, llm,
+               understand_llm)
+    finally:
+        if restore:
+            restore()
+    print(f"written to {out}")
+    return out
+
+
+def _write(out, cases, only, provider, model_name, pause, bare, sommelier, llm,
+           understand_llm) -> None:
     picked = [(i, q, check) for i, (q, check) in enumerate(cases, 1) if not only or i in only]
     with out.open("w") as f:
         f.write(f"# Probe {datetime.now():%Y-%m-%d %H:%M}, {provider} / {model_name}\n\n")
@@ -254,5 +317,3 @@ def probe(provider: str | None = None, model: str | None = None, only: list[int]
                     + ("| Netz | ausgelöst |\n|---|---|\n"
                        + "".join(f"| {net} | {n} |\n" for net, n in nets.most_common())
                        if nets else "Keins hat eingegriffen.\n"))
-    print(f"written to {out}")
-    return out

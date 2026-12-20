@@ -49,6 +49,9 @@ def main() -> None:
                    "for a small model (wishes.PATCHES), to test a stronger one")
     p.add_argument("--bare", action="store_true", help="ask the model alone, without database "
                    "and prompt, to compare the same model with and without RAG")
+    p.add_argument("--nur-auswahl", dest="picks_only", action="store_true",
+                   help="only which rums are picked: no answer model, only the first step "
+                   "calls a model (--understand or UNDERSTAND_LLM, else --provider/--model)")
     v = sub.add_parser("variety", help="ask many recommendation questions and count how often "
                                        "each rum is picked (data/probe/variety-*.md)")
     v.add_argument("--questions", help="file with your own list of questions")
@@ -89,7 +92,7 @@ def main() -> None:
         from .probe import probe
         only = [int(n) for n in args.only.split(",")] if args.only else None
         probe(args.provider, args.model, only, args.pause, args.questions, args.understand,
-              args.bare, args.lean)
+              args.bare, args.lean, args.picks_only)
     else:
         from .sommelier import Sommelier
         sommelier = Sommelier()
