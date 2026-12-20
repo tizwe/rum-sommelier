@@ -28,14 +28,14 @@ PROVIDERS = {
     "ollama": "qwen3.5:4b",
     "anthropic": "claude-haiku-5-5",
     "openai": "gpt-5.4-mini",
-    "gemini": "gemini-3.7-flash@low",  # @low: little thinking (setup.make_llm)
+    "gemini": "gemini-3.8-flash@low",  # @low: little thinking (setup.make_llm)
 }
 # Models offered in the app's dropdown, cheapest first. For Ollama the app lists the models
 # installed on this computer instead. A model set as LLM_MODEL in .env is always offered too.
 MODEL_CHOICES = {
     "anthropic": ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
     "openai": ["gpt-5.4-nano", "gpt-5.4-mini", "gpt-5.5"],
-    "gemini": ["gemini-3.5-flash-lite", "gemini-3.7-flash@low"],
+    "gemini": ["gemini-3.5-flash-lite", "gemini-3.8-flash@low"],
 }
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")
 LLM_MODEL = os.getenv("LLM_MODEL") or PROVIDERS.get(LLM_PROVIDER)
