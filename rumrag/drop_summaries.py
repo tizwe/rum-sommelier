@@ -8,10 +8,12 @@ text (update.SHRINK) would keep the old profile of rums with few other facts."""
 import json
 import os
 import re
+import time
 
 from llama_index.core import Document, Settings
 from llama_index.core.schema import MetadataMode
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from . import config
 from .ingest import HIDDEN_FROM_LLM, NOTES_HEAD, NUMBERS
@@ -25,7 +27,8 @@ FIELD = re.compile(  # how a line of a profile starts (see ingest.rum_documents)
     r"EU spirit-drinks classification|(?:Country|Distillery) Ranking|Complexity|"
     r"Community rating|Awards|Expert scores|In short|Perfect for|Most mentioned notes|"
     r"Members praise|Members criticise): |No community rating yet|RumX summary of all")
-BATCH = 200  # rums
+BATCH = 50  # rums
+TRIES = 6   # per batch: a home connection to the hosted database drops now and then
 
 
 def strip(profile: str) -> tuple[str, str]:
@@ -89,8 +92,23 @@ def drop_summaries(neon: bool = False) -> None:
             [n.get_content(MetadataMode.EMBED) for n in nodes])
         for node, vector in zip(nodes, vectors):
             node.embedding = vector
-        store.add(nodes)  # new chunks in first, so no rum is ever without a profile
-        with db.begin() as conn:
-            conn.execute(text(f"DELETE FROM {table} WHERE node_id = ANY(:ids)"), {"ids": old_ids})
+        delete = text(f"DELETE FROM {table} WHERE node_id = ANY(:ids)")
+        for attempt in range(1, TRIES + 1):
+            try:
+                if attempt > 1:  # the connection may have dropped after these were stored
+                    with db.begin() as conn:
+                        conn.execute(delete, {"ids": [n.node_id for n in nodes]})
+                store.add(nodes)  # new chunks in first, so no rum is ever without a profile
+                with db.begin() as conn:
+                    conn.execute(delete, {"ids": old_ids})
+                break
+            except OperationalError as e:
+                if attempt == TRIES:
+                    raise SystemExit("The connection keeps dropping. Start the command again "
+                                     "later, it continues here.") from e
+                print(f"  connection lost, trying again ({attempt} of {TRIES - 1})", flush=True)
+                store._engine.dispose()
+                db.dispose()
+                time.sleep(10 * attempt)
         print(f"  {min(i + BATCH, len(refs))} of {len(refs)}", flush=True)
     print("done")
