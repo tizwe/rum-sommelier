@@ -40,7 +40,7 @@ UNDERSTAND = PromptTemplate(
     '"reference": [], "dislike": "", "rums": [], '
     '"max_price": null, "min_price": null, "around_price": null, "price": null, "rating": null, "min_rating": null, "min_abv": null, "max_abv": null, '
     '"strength": null, "count": null, "sold_out": false, "buyable": false, "countries": [], "not_countries": [], "material": null, '
-    '"min_age": null, "age": null, "popular": false, "forum": false, "variety": false, "steps": {}, "unsweetened": false, "tastes": [], "real_rum": false, "cooking": false, "use": "", "award": "", "superlative": null, "note_by": [], "levels_by": null, "unhandled": ""}\n'
+    '"min_age": null, "age": null, "popular": false, "forum": false, "variety": false, "steps": {}, "unsweetened": false, "tastes": [], "real_rum": false, "upgrade": false, "cooking": false, "use": "", "award": "", "superlative": null, "note_by": [], "levels_by": null, "unhandled": ""}\n'
     "- new_request: true if the new message asks for something new compared with the request "
     "behind the last answer (another taste, style, use or occasion, or another rum to compare "
     "with), even if it also says \"zu teuer\" or \"stattdessen\"; false if it only adjusts or "
@@ -167,6 +167,9 @@ UNDERSTAND = PromptTemplate(
     "Rum\", \"keine Spirituose\", \"kein Spiced\") or want to move away from sweet rums "
     "(\"weg von Don Papa\", \"nicht mehr so süß\": spirit drinks are mostly sweetened), "
     "else false.\n"
+    "- upgrade: true if they want a step up from the rum they know or from the rums suggested "
+    "so far (\"nächster Schritt\", \"etwas Besseres\", \"nächstes Level\"); false for "
+    "another one like them (\"Alternativen?\", \"noch einer\").\n"
     "- use: what they want the rum for, in a few English words, if they name a use "
     "(\"für Rumkugeln\" -> \"baking rum balls\", \"für einen Mai Tai\" -> \"Mai Tai "
     "cocktail\", \"zur Zigarre\" -> \"with a cigar\"), else \"\".\n"
@@ -345,6 +348,7 @@ class Wishes:
     # "want" | "avoid" | "ask"}], counted over all reviews of the candidates (see tastes.py).
     # A taste, not an ingredient: unsweetened rums can taste sweet too, so it rules out none
     tastes: list[dict] = field(default_factory=list)
+    upgrade: bool = False         # "nächster Schritt": a step up, see Sommelier._understand
     real_rum: bool = False        # "echter Rum": no spirit drinks on a rum base, no spiced rum
     min_price: float | None = None  # "über 50 €": a lower price limit
     forum: bool = False           # asks what the forum says: search it more widely
@@ -704,7 +708,8 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
                   variety=data.get("variety") is True, min_price=min_price,
                   unsweetened=data.get("unsweetened") is True,
                   tastes=_tastes(data.get("tastes")),
-                  real_rum=data.get("real_rum") is True, buyable=data.get("buyable") is True,
+                  real_rum=data.get("real_rum") is True, upgrade=data.get("upgrade") is True,
+                  buyable=data.get("buyable") is True,
                   dislike=data["dislike"].strip()[:80] if isinstance(data.get("dislike"), str)
                   else "",
                   cooking=data.get("cooking") is True, max_abv=max_abv, around=bool(around),
@@ -952,7 +957,10 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
         fit = _price_fit(price[ref], all_prices, w)
         if fit is not None:
             s += WEIGHT * fit
-        elif price[ref] and not listed:
+        # A limit only taken from the rums talked about ("so etwas wie Zacapa", "nächster
+        # Schritt") is no budget they named: within it, dearer rums are braked as without one.
+        # Otherwise 35 € and 70 € count the same under a 75 € limit.
+        if (fit is None or w.anchored) and price[ref] and not listed:
             # No upper limit on the price: normal prices are the safer guess. The rating bonus
             # favours rare, dear bottles (a 1207 € rum in a tasting mix, 341 € as a gift),
             # so above a normal price (NORMAL_PRICE) a rum loses DOUBLING for every doubling

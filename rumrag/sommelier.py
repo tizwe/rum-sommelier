@@ -857,6 +857,18 @@ class Sommelier:
         last = next((text for text in answers if re.search(r"\bRX\d+\b", text)), "")
         last_refs = [ref for ref in dict.fromkeys(re.findall(r"\bRX\d+\b", last))
                      if ref in self.population.facts]
+        # "Nächster Schritt" without a rum's name: a step up from the rums suggested last, not
+        # from the one in the first question. Otherwise its price (Captain Morgan, 11.80 €,
+        # see ANCHOR) caps every further step, and after a few steps only weaker rums are left.
+        known = {refs[0] for refs in (self.names.find(name, 1) for name in wishes.reference)
+                 if refs}
+        if wishes.upgrade and last_refs and not any(_named_in(name, asked)
+                                                    for name in wishes.reference):
+            stepped = [self.names.name_of[ref] for ref in last_refs
+                       if ref not in known and ref in self.names.name_of][:3]
+            if stepped:
+                wishes.reference, wishes.dislike = stepped, ""
+                _fired("upgrade_from_last")
         compared = [refs[0] for refs in (self.names.find(name, 1) for name in wishes.reference)
                     if refs and refs[0] in self.population.facts]
         new_reference = wishes.reference != (previous or {}).get("reference", [])

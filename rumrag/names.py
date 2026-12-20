@@ -52,6 +52,7 @@ class _Rum:
 class NameIndex:
     def __init__(self, rums: list[tuple[str, str, int]]) -> None:
         """rums: (ref, name, number of ratings)"""
+        self.name_of = {ref: name for ref, name, _ in rums}
         self.rums = [_Rum(ref, set(words(name)),
                           set(words(re.sub(r"\([^)]*\)|<[^>]*>", " ", name))), ratings or 0)
                      for ref, name, ratings in rums]
