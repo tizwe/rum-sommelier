@@ -349,6 +349,7 @@ class Wishes:
     # A taste, not an ingredient: unsweetened rums can taste sweet too, so it rules out none
     tastes: list[dict] = field(default_factory=list)
     upgrade: bool = False         # "nächster Schritt": a step up, see Sommelier._understand
+    at_top: bool = False          # ... from a high-ester or cask strength rum (levels.py)
     real_rum: bool = False        # "echter Rum": no spirit drinks on a rum base, no spiced rum
     min_price: float | None = None  # "über 50 €": a lower price limit
     forum: bool = False           # asks what the forum says: search it more widely
@@ -557,6 +558,10 @@ class Wishes:
         elif self.reference:
             parts.append(f"wants rums similar in character to {' and '.join(self.reference)} "
                          "(what each shares with it is in its heading)")
+        if self.at_top:
+            parts.append("already drinks one of the most extreme styles: ask whether they "
+                         "really want it even more intense, or suggest complex but "
+                         "harmonious rums instead (old agricoles, Marie-Galante)")
         if self.unsweetened:
             parts.append("wants rum without added sugar")
         for taste in self.tastes:

@@ -29,7 +29,7 @@ from llama_index.core.vector_stores import FilterOperator, MetadataFilter, Metad
 
 from .awards import PLACES, WINNERS, Awards
 from .names import NameIndex, words
-from . import config
+from . import config, levels
 from .setup import engine, load_index, make_llm
 from .wishes import (ANCHOR, LIMITS, MIN_RATINGS, NORMAL_PRICE, RUM_MIN_ABV, STEP_UP, VALUE_NEAR,
                      Population, Wishes, diverse, format_history,
@@ -733,6 +733,11 @@ def _recommended_in(chunks: list[NodeWithScore]) -> list[str]:
 # "Like A, but less sweet": the bonus for a rum that is aged as A is, and how many points
 # more alcohol than A cost a full wish
 KEEP = 0.5
+# "Nächster Schritt" (see levels.py): from this level on the answer asks instead of going
+# further; the bonus for one level up, the malus for any other level, and how much the
+# experts' liking counts within a level
+TOP_LEVEL = 6
+NEXT_LEVEL, OFF_LEVEL, EXPERT_FIT = 0.6, 0.3, 0.15
 KEEP_ABV = 15.0
 FORUM = 0.5  # a rum the matching forum thread recommends: half as much as a stated wish
 
@@ -749,6 +754,8 @@ class Sommelier:
         self.awards = Awards.from_db()
         # countries as RumX writes them (for "aus Guyana"), all prices and alcohol contents
         self.countries, self.population = self._stats()
+        # style level of every rum, for "der nächste Schritt" (see levels.py)
+        self.levels, self.expertness = levels.load(engine())
         self._usual_reviews: list[tuple[str, str, float]] = []  # see _taste_counts
         self.common = self._common()  # words too common for keyword search (see _keywords)
         self._llm = None  # the configured model, built on first use (see ask)
@@ -1609,6 +1616,21 @@ class Sommelier:
             for ref, score in more.items():
                 relevance[ref] = max(relevance.get(ref, 0.0), score)
             meta.update(more_meta)
+        # "Nächster Schritt": the rums one style level up (see levels.py) are rarely among
+        # the best matches of "next step after Plantation XO", which finds more of the same.
+        # So they are searched as well, within the price limit, and count as a wish below.
+        base = max((self.levels.get(ref, 0) for ref in like), default=0)
+        target = base + 1 if wishes.upgrade and 0 < base < TOP_LEVEL else 0
+        if target:
+            limit = wishes.max_price * STEP_UP if wishes.max_price else None
+            pool = [ref for ref, lvl in self.levels.items() if lvl == target and ref not in avoid
+                    and 0 < self.population.price_of.get(ref, 0) <= (limit or float("inf"))]
+            if pool:
+                more, more_meta = self._candidates(query, rum_filters + [MetadataFilter(
+                    key="ref", value=pool, operator=FilterOperator.IN)], k)
+                for ref, score in more.items():
+                    relevance[ref] = max(relevance.get(ref, 0.0), score)
+                meta.update(more_meta)
         if wishes.intent == "question":
             # Examples for a general question. The best text matches alone are chance ("how
             # strong may rum be?" -> an obscure single cask): an example only helps if the
@@ -1674,6 +1696,16 @@ class Sommelier:
                 fits[ref] = (fits.get(ref, 0.0) + (KEEP if aged and meta[ref].get("age") else 0)
                              - (min(over / KEEP_ABV, 1.0) if strongest and over > 0
                                 and not stronger else 0))
+        # One level up counts like a wish, the same level or lower and two levels up count
+        # against it (soft: a clearly better match still wins). Within a level the rums
+        # experts like more than beginners come first.
+        if target:
+            for ref in relevance:
+                lvl = self.levels.get(ref, 0)
+                if lvl:
+                    fits[ref] = (fits.get(ref, 0.0) + (NEXT_LEVEL if lvl == target else -OFF_LEVEL)
+                                 + EXPERT_FIT * self.expertness.get(ref, 0.0))
+        wishes.at_top = wishes.upgrade and base >= TOP_LEVEL
         # Rums the forum thread recommends (El Dorado 12 as the step after Don Papa) are
         # rarely among the best text matches. Those that pass the filters (budget, sold out)
         # join like the rums found for the use, and the advice counts like half a wish.
