@@ -64,10 +64,13 @@ I18N: dict[str, dict] = {
         ],
         "chat_placeholder": "Was magst du? Aromen, Anlass, Budget ...",
         "new_chat": "Neuer Chat",
-        "about": "Ein RAG-Sommelier: Er sucht passende Rums und Bewertungen aus den Daten von "
-                 "RumX und schreibt daraus seine Antwort.",
-        "github": "Code auf GitHub",
-        "vignette_caption": "Tasting Notes · Community-Wissen",
+        "sliders_note": "Bald verfügbar",
+        "sliders": [
+            ("Bekanntheit", "Klassiker", "Geheimtipp", 62),
+            ("Preis-Fokus", "Egal", "Preis-Leistung", 44),
+            ("Erfahrung", "Einsteiger", "Profi", 72),
+        ],
+        "github": "GitHub",
         "splash_text": "Das Glas wird schon mal geschwenkt ...",
         "splash_update": "Frisch verbessert: Ein Update wird gerade eingespielt, gleich geht's weiter ...",
         "tech_details": "Technische Details",
@@ -154,10 +157,13 @@ I18N: dict[str, dict] = {
         ],
         "chat_placeholder": "What do you like? Flavors, occasion, budget ...",
         "new_chat": "New chat",
-        "about": "A RAG sommelier: it looks up matching rums and reviews in RumX's data and "
-                 "writes its answer from them.",
-        "github": "Code on GitHub",
-        "vignette_caption": "Tasting Notes · Community Wisdom",
+        "sliders_note": "Coming soon",
+        "sliders": [
+            ("Discovery", "Classics", "Hidden gems", 62),
+            ("Price focus", "Flexible", "Value first", 44),
+            ("Experience", "Beginner", "Expert", 72),
+        ],
+        "github": "GitHub",
         "splash_text": "Swirling the glass ...",
         "splash_update": "Freshly improved: an update is being installed, back in a moment ...",
         "tech_details": "Technical details",
@@ -669,9 +675,96 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
     display: block; width: 100%; height: 98px; object-fit: cover; object-position: center;
     opacity: 0.92;
 }}
-.sidebar-vignette p {{
-    margin: 0.45rem 0 0; text-align: center; font-size: 0.68rem;
-    color: rgba(184, 204, 208, 0.6); letter-spacing: 0.04em;
+.sidebar-vignette-gh {{
+    display: flex;
+    justify-content: center;
+    margin: 0.52rem 0 0;
+}}
+.sidebar-vignette-gh a {{
+    display: inline-flex;
+    align-items: center;
+    gap: 0.36rem;
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.03em;
+    color: rgba(184, 204, 208, 0.66) !important;
+    text-decoration: none !important;
+    transition: color 0.16s ease;
+}}
+.sidebar-vignette-gh a svg {{
+    width: 13px;
+    height: 13px;
+    fill: currentColor;
+    opacity: 0.85;
+}}
+.sidebar-vignette-gh a:hover {{
+    color: #F5D598 !important;
+}}
+/* Clean uniform slider preview without a cutout mask */
+.sidebar-sliders {{
+    position: relative;
+    padding: 0.45rem 0.15rem;
+    user-select: none;
+}}
+.sidebar-sliders-tracks {{
+    display: flex;
+    flex-direction: column;
+    gap: 0.62rem;
+    opacity: 0.30;
+    filter: blur(0.9px);
+    pointer-events: none;
+}}
+.sidebar-slider-row {{
+    display: flex;
+    flex-direction: column;
+    gap: 0.24rem;
+}}
+.sidebar-slider-head {{
+    font-size: 0.72rem;
+    color: #F6F1E8;
+    font-weight: 500;
+}}
+.sidebar-slider-ends {{
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.61rem;
+    color: rgba(184, 204, 208, 0.85);
+}}
+.sidebar-slider-track {{
+    position: relative;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(246, 241, 232, 0.22);
+}}
+.sidebar-slider-fill {{
+    height: 100%;
+    border-radius: 999px;
+    background: rgba(230, 146, 58, 0.82);
+}}
+.sidebar-slider-thumb {{
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #F5D598;
+    border: 1.5px solid #1C2E30;
+}}
+.sidebar-sliders-veil {{
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}}
+.sidebar-sliders-label {{
+    font-size: 0.94rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: #F5D598;
+    text-shadow: 0 1px 10px rgba(20, 19, 17, 0.95), 0 0 18px rgba(20, 19, 17, 0.85);
 }}
 
 /* Quiet editorial chat messages (no box-on-box!) */
@@ -1227,8 +1320,38 @@ SIDEBAR_VIGNETTE_HTML = (
     f'<div class="sidebar-vignette-frame">'
     f'<img src="{SIDEBAR_SCENE_URI}" alt="Rum-Stillleben">'
     f'</div>'
-    f'<p>{T["vignette_caption"]}</p>'
+    f'<div class="sidebar-vignette-gh">'
+    f'<a href="https://github.com/tizwe/rum-sommelier" target="_blank" rel="noopener noreferrer">'
+    f'<svg viewBox="0 0 16 16" aria-hidden="true">'
+    f'<path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 '
+    f'0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53'
+    f'.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 '
+    f'0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 '
+    f'1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 '
+    f'3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8'
+    f'c0-4.42-3.58-8-8-8z"/></svg>'
+    f'<span>{html.escape(T["github"])}</span></a></div>'
     f'</div>'
+)
+SIDEBAR_SLIDERS_HTML = (
+    '<div class="sidebar-sliders" aria-label="' + html.escape(T["sliders_note"]) + '">'
+    '<div class="sidebar-sliders-tracks" aria-hidden="true">'
+    + "".join(
+        f'<div class="sidebar-slider-row">'
+        f'<div class="sidebar-slider-head"><span>{html.escape(label)}</span></div>'
+        f'<div class="sidebar-slider-track">'
+        f'<div class="sidebar-slider-fill" style="width:{pct}%"></div>'
+        f'<span class="sidebar-slider-thumb" style="left:{pct}%"></span>'
+        f'</div>'
+        f'<div class="sidebar-slider-ends">'
+        f'<span>{html.escape(lo)}</span><span>{html.escape(hi)}</span>'
+        f'</div></div>'
+        for label, lo, hi, pct in T["sliders"]
+    )
+    + '</div>'
+    + '<div class="sidebar-sliders-veil">'
+    + f'<span class="sidebar-sliders-label">{html.escape(T["sliders_note"])}</span>'
+    + '</div></div>'
 )
 def splash_html(text: str) -> str:
     return (
@@ -1418,20 +1541,19 @@ if st.session_state.pop("feedback_thanks", False):
 
 with st.sidebar:
     st.markdown(SIDEBAR_BRAND_HTML, unsafe_allow_html=True)
-    if st.button(T["new_chat"], icon=":material/add_comment:", width="stretch",
-                 disabled=not st.session_state.messages):
-        st.session_state.messages = []
-        st.rerun()
-
-    st.divider()
     # The answer model is set by the owner (LLM_PROVIDER / LLM_MODEL), not chosen by visitors
     provider, model = config.LLM_PROVIDER, config.LLM_MODEL
     options, _ = model_options(provider)  # the next one answers when this one is busy
-    st.caption(T["about"])
-    st.markdown(f"[{T['github']}](https://github.com/tizwe/rum-sommelier)")
-    st.divider()
+    if st.button(T["new_chat"], icon=":material/add_comment:", width="stretch"):
+        if st.session_state.messages:
+            st.session_state.messages = []
+            st.rerun()
     if st.button(T["feedback"], icon=":material/rate_review:", width="stretch"):
         feedback_dialog(f"{provider}:{model}")
+
+    st.divider()
+    st.markdown(SIDEBAR_SLIDERS_HTML, unsafe_allow_html=True)
+    st.divider()
     st.markdown(SIDEBAR_VIGNETTE_HTML, unsafe_allow_html=True)
 
 # Helper script (character limit threshold, disclaimer + Easter egg, auto-scroll on send).
