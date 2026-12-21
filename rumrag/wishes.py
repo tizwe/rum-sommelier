@@ -201,6 +201,34 @@ UNDERSTAND = PromptTemplate(
     "\"graphite\", \"Bleistift\"], \"by\": \"country\"}]; else [].\n"
     "- levels_by: \"country\" or \"distillery\" if they ask which countries or distilleries "
     "beginners or experts prefer, drink most or rate highest; else null.\n"
+    "- profile: when they ask for a rum for a use, cocktail, pairing (cigar, food, dessert), "
+    "gift, another drink they like (whisky, bourbon, cognac, liqueur, gin ...), or a general "
+    "style or mood (not for \"about\", \"question\", superlatives or award lists), the rum "
+    "properties an expert would look for in structured RumX data, as "
+    "{\"notes\": [...], \"avoid_notes\": [...], \"aged\": true|false|null, "
+    "\"abv\": [min, max]|null, \"material\": \"molasses\"|\"cane juice\"|null, "
+    "\"distillation\": \"pot\"|\"column\"|null, \"occasions\": [...], "
+    "\"real_rum\": true|false|null, \"sweet\": true|false|null}; else {}. "
+    "notes: 4-8 English tasting-profile words that fit the request (RumX terms like woody, "
+    "vanilla, caramel, sweet, fruity, tropical fruits, dried fruit, spice, spicy, roasted, "
+    "ester, citrus, oak, banana, pineapple, chocolate, dark chocolate, coffee, molasses, "
+    "raisin, prunes, smoky, leather, tobacco, dry, honey, nutty, coconut, fresh, grassy, "
+    "herbal, minty, sugarcane, funky); avoid_notes: only notes that clearly clash with the "
+    "request (e.g. synthetic, harsh, medicinal, grassy/vegetal for heavy molasses styles, "
+    "sweet for dry styles; do not exclude normal barrel notes like woody or smoky unless "
+    "asked); abv: [min, max] where either bound may be null if open-ended (e.g. [40, null] "
+    "when higher proof is fine or helpful, [null, 45] when mild/smooth is wanted, null if "
+    "any strength fits); occasions: 1-2 of \"sipping neat\", \"mature & oaky\", \"tropical "
+    "& funky\", \"fresh & grassy\", \"sweet & dessert\" (sweetened/dessert sipping rums, not "
+    "for baking), \"cocktails & mixing\" (mixing, cocktails, baking and cooking); "
+    "distillation: \"pot\" if full-bodied pot-still character helps, \"column\" if light "
+    "column style fits, else null; real_rum: true if genuine rum beats spiced/flavoured "
+    "spirit drinks here, false/null if spiced or liqueur-like fits; sweet: true only when "
+    "sweet/dessert style itself is wanted (liqueur drinker, cold dessert), false when "
+    "dry/unsweetened fits (whisky drinker), else null (neutral — e.g. for baking or mixing "
+    "unsweetened aromatic rums work as well or better). "
+    "Never copy these derived hints into the strict user fields (max_price, min_abv, "
+    "countries, material, unsweetened, real_rum, tastes) unless the user asked for them.\n"
     "- unhandled: the part of the new message that none of the fields above can express "
     "(counting, comparing bottlers or distilleries, statistics, anything else), copied word "
     "for word from the message; else \"\".\n"
@@ -274,9 +302,10 @@ DOUBLING = 0.15  # without a word about price: minus this per doubling above NOR
 # ... the price where that starts, in euros. A fixed price, not a quantile: RumX lists many
 # single-cask bottlings (20 bottles each) that count as much as a rum sold in millions
 NORMAL_PRICE = 30.0
-# "günstig" without a number: on top of the bonus within the cheapest quarter, minus this per
-# doubling of the price. Without it the price stopped counting once the cheapest matches were
-# shown: "und sonst?" after "Rum zum Backen" gave 33 € and 39 € after 21-25 €.
+# "günstig" without a number: moderate bonus within the cheapest quarter (so a better
+# match at 25 € still beats a poor match at 12 €), and minus LOW_DOUBLING per doubling above
+# the cheap quarter so follow-ups do not drift into expensive bottles.
+LOW_PRICE = 0.5
 LOW_DOUBLING = 0.5
 POOR = 0.4      # minus this for the first rating point below POOR_BELOW, less for each further one
 # "der bestbewertete Rum": a 9.9 from three members says little, so a ranking by rating
@@ -368,6 +397,9 @@ class Wishes:
     # the user's words for not liking the reference rums ("mag Don Papa nicht"); else they
     # want rums like them
     dislike: str = ""
+    # soft rum properties derived from a use, pairing, gift or drink comparison (never hard
+    # user constraints): used to find and score rums by structured RumX profile data
+    profile: dict = field(default_factory=dict)
 
     def less(self) -> list[str]:
         """The tastes a rum they compare with has too much of ("Don Papa ist mir zu süß"):
@@ -383,7 +415,7 @@ class Wishes:
         keep = ("intent", "query", "max_price", "min_price", "price", "rating", "min_rating",
                 "min_abv", "max_abv", "strength", "count", "sold_out", "buyable", "countries", "not_countries", "material",
                 "min_age", "age", "popular", "variety", "unsweetened", "tastes", "real_rum", "cooking",
-                "use", "award", "reference", "dislike", "superlative")
+                "use", "award", "reference", "dislike", "superlative", "profile")
         carried = {key: getattr(self, key) for key in keep if getattr(self, key)}
         if self.anchored:  # not a budget the user named
             carried.pop("max_price", None)
@@ -431,6 +463,8 @@ class Wishes:
             setattr(self, high_key, hi if hi and hi != float("inf") else None)
             # the step replaces the vague wish ("cheap", "strong") of the same kind
             setattr(self, soft, None)
+            if what == "alcohol" and self.profile and "abv" in self.profile:
+                self.profile = {k: v for k, v in self.profile.items() if k != "abv"}
 
     def strict(self) -> bool:
         """Does the message set clear conditions (a budget, a minimum, an origin ...)?"""
@@ -708,6 +742,11 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
     age = data.get("age") if data.get("age") in ("old", "aged", "young") else None
     language = data.get("language") if isinstance(data.get("language"), str) else ""
     language = language.strip() if re.fullmatch(r"[A-Za-z ]{2,20}", language.strip()) else ""
+    profile = _profile(data.get("profile"))
+    if profile.get("abv") and (min_abv or max_abv):
+        lo_p, hi_p = profile["abv"]
+        if (min_abv and hi_p and min_abv > hi_p) or (max_abv and lo_p and max_abv < lo_p):
+            profile = {k: v for k, v in profile.items() if k != "abv"}
     return Wishes(query.strip()[:300] or fallback_query, max_price, price, rating, intent,
                   names, list(dict.fromkeys(rums)), language.capitalize(), min_abv, strength,
                   min_rating, count, reference, data.get("sold_out") is True,
@@ -730,7 +769,8 @@ def parse_wishes(raw: str, fallback_query: str) -> Wishes:
                   levels_by=data["levels_by"] if data.get("levels_by") in ("country", "distillery")
                   else "",
                   unhandled=data["unhandled"].strip()[:200]
-                  if isinstance(data.get("unhandled"), str) else "")
+                  if isinstance(data.get("unhandled"), str) else "",
+                  profile=profile)
 
 
 SUPERLATIVE_BY = ("rating", "alcohol", "age", "price", "experts", "value")
@@ -766,6 +806,47 @@ def _tastes(raw) -> list[dict]:
         if words:
             tastes.append({"words": words[:12], "wish": taste["wish"]})
     return tastes[:4]
+
+
+PROFILE_OCCASIONS = frozenset({
+    "sipping neat", "mature & oaky", "tropical & funky",
+    "fresh & grassy", "sweet & dessert", "cocktails & mixing",
+})
+
+
+def _profile(raw) -> dict:
+    """Validate derived soft rum properties from UNDERSTAND."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+    notes = _words(raw.get("notes"))[:10]
+    if notes:
+        out["notes"] = notes
+    avoid = _words(raw.get("avoid_notes"))[:6]
+    if avoid:
+        out["avoid_notes"] = avoid
+    if isinstance(raw.get("aged"), bool):
+        out["aged"] = raw["aged"]
+    abv = raw.get("abv")
+    if isinstance(abv, list) and len(abv) == 2:
+        lo, hi = _number(abv[0]), _number(abv[1])
+        lo = round(lo, 1) if lo and 0 < lo <= 100 else None
+        hi = round(hi, 1) if hi and 0 < hi <= 100 else None
+        if (lo or hi) and not (lo and hi and lo > hi):
+            out["abv"] = [lo, hi]
+    if raw.get("material") in ("molasses", "cane juice"):
+        out["material"] = raw["material"]
+    if raw.get("distillation") in ("pot", "column"):
+        out["distillation"] = raw["distillation"]
+    occasions = [o.strip().lower() for o in (raw.get("occasions") or [])
+                 if isinstance(o, str) and o.strip().lower() in PROFILE_OCCASIONS]
+    if occasions:
+        out["occasions"] = list(dict.fromkeys(occasions))[:3]
+    if isinstance(raw.get("real_rum"), bool):
+        out["real_rum"] = raw["real_rum"]
+    if isinstance(raw.get("sweet"), bool):
+        out["sweet"] = raw["sweet"]
+    return out
 
 
 def _superlative(raw) -> dict[str, str]:
@@ -878,9 +959,9 @@ def _price_fit(price: float, prices: list[float], w: Wishes) -> float | None:
         over = price / w.max_price - 1
         return max(0.0, 1 - over / (STEP_UP - 1)) * 0.5  # fades out until STEP_UP
     if w.price == "low":
-        # spread over the cheap quarter itself: from 1 for the cheapest rum down to 0 at its
-        # upper end, so that within "günstig" a cheaper rum clearly scores higher
-        return max(0.0, 1 - _percentile(price, prices) / CHEAP)
+        # moderate spread over the cheap quarter (up to LOW_PRICE at the cheapest end, 0 at its
+        # upper end), so cheaper wins among equal matches without overpowering fit
+        return LOW_PRICE * max(0.0, 1 - _percentile(price, prices) / CHEAP)
     return _percentile(price, prices)
 
 
@@ -967,8 +1048,9 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
         fit = _price_fit(price[ref], all_prices, w)
         if fit is not None:
             s += WEIGHT * fit
-        if w.price == "low" and not w.max_price and price[ref] and not listed:
-            # relative to the upper end of the cheap quarter: a rum there loses nothing
+        if w.price == "low" and not w.max_price and price[ref] > cheap_end and not listed:
+            # above the cheap quarter, brake dearer bottles smoothly without double-counting
+            # cheap ones below cheap_end
             s -= LOW_DOUBLING * math.log2(price[ref] / cheap_end)
         # A limit only taken from the rums talked about ("so etwas wie Zacapa", "nächster
         # Schritt") is no budget they named: within it, dearer rums are braked as without one.

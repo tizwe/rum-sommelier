@@ -12,7 +12,8 @@ Related forum threads come on top, then the LLM writes a recommendation that cit
 import functools
 import json
 import logging
-from math import log2
+from collections import Counter
+from math import log1p, log2
 import time
 from nltk.stem.snowball import SnowballStemmer
 import re
@@ -31,7 +32,7 @@ from .awards import PLACES, WINNERS, Awards
 from .names import NameIndex, words
 from . import config, levels
 from .setup import engine, load_index, make_llm
-from .wishes import (ANCHOR, LIMITS, MIN_RATINGS, NORMAL_PRICE, RUM_MIN_ABV, STEP_UP, VALUE_NEAR,
+from .wishes import (ANCHOR, CHEAP, LIMITS, MIN_RATINGS, NORMAL_PRICE, RUM_MIN_ABV, STEP_UP, VALUE_NEAR,
                      Population, Wishes, diverse, format_history,
                      looks_german, parse_wishes, rank, understand_prompt)
 from . import tastes as T
@@ -741,6 +742,95 @@ NEXT_LEVEL, OFF_LEVEL, EXPERT_FIT = 0.6, 0.3, 0.15
 KEEP_ABV = 15.0
 FORUM = 0.5  # a rum the matching forum thread recommends: half as much as a stated wish
 
+# Structured profile matching (second candidate path alongside text search, see _by_profile):
+# weights for matching derived properties against RumX's structured profile fields.
+PROFILE_NOTES_W = 3.0
+PROFILE_AVOID_W = 0.35
+PROFILE_AGED_W = 1.2
+PROFILE_ABV_W = 1.0
+PROFILE_MATERIAL_W = 0.8
+PROFILE_DISTILL_W = 0.6
+PROFILE_OCCASION_W = 1.0
+PROFILE_REAL_W = 0.8
+PROFILE_SWEET_W = 0.7
+PROFILE_MIN_RATINGS = 25
+
+
+@dataclass
+class _Profile:
+    """Compact structured profile of one rum, parsed once at startup from part='profile'."""
+    meta: dict
+    top_notes: frozenset[str]
+    main_notes: frozenset[str]  # Aroma Profile + Taste Profile
+    finish: frozenset[str]
+    all_notes: frozenset[str]
+    occasions: frozenset[str]
+    style: frozenset[str]
+    distillation: str
+    aged: bool | None  # True aged, False white/unaged, None unknown
+
+
+def _csv_set(value: str) -> frozenset[str]:
+    return frozenset(t.strip().lower() for t in value.split(",") if t.strip())
+
+
+def _note_root(note: str) -> str:
+    """Simple stem for matching close variants (spicy/spice, grassy/grass, fruity/fruit)."""
+    if len(note) >= 5 and note.endswith("y"):
+        return note[:-1]
+    if len(note) >= 5 and note.endswith("e"):
+        return note[:-1]
+    if len(note) >= 5 and note.endswith("s"):
+        return note[:-1]
+    return note
+
+
+def _note_hit(query_note: str, prof: _Profile) -> float:
+    """0..1: how clearly a rum's structured notes include query_note."""
+    if query_note in prof.top_notes:
+        return 1.0
+    if query_note in prof.main_notes:
+        return 0.85
+    if query_note in prof.finish:
+        return 0.6
+    root = _note_root(query_note)
+    if len(root) < 4:
+        return 0.0
+    for pool, weight in ((prof.top_notes | prof.main_notes, 0.65), (prof.finish, 0.45)):
+        for tag in pool:
+            if any(w.startswith(root) for w in re.split(r"[\s/-]+", tag)):
+                return weight
+    return 0.0
+
+
+def _passes(meta: dict, filters: list[MetadataFilter]) -> bool:
+    """Whether a rum's metadata passes a list of LlamaIndex MetadataFilters."""
+    for f in filters:
+        val = meta.get(f.key)
+        op, target = f.operator, f.value
+        if op == FilterOperator.EQ:
+            if val != target:
+                return False
+        elif op == FilterOperator.GT:
+            if val is None or val <= target:
+                return False
+        elif op == FilterOperator.GTE:
+            if val is None or val < target:
+                return False
+        elif op == FilterOperator.LT:
+            if val is None or val >= target:
+                return False
+        elif op == FilterOperator.LTE:
+            if val is None or val > target:
+                return False
+        elif op == FilterOperator.IN:
+            if val not in target:
+                return False
+        elif op == FilterOperator.NIN:
+            if val in target:
+                return False
+    return True
+
 
 def _eq(key, value):
     return MetadataFilter(key=key, value=value, operator=FilterOperator.EQ)
@@ -752,8 +842,9 @@ class Sommelier:
         self.index = load_index()
         self.names = NameIndex.from_db()
         self.awards = Awards.from_db()
-        # countries as RumX writes them (for "aus Guyana"), all prices and alcohol contents
-        self.countries, self.population = self._stats()
+        # countries as RumX writes them (for "aus Guyana"), all prices, alcohol contents, and
+        # structured profile fields for property-based candidate search (_by_profile)
+        self.countries, self.population, self.profiles, self.note_idf = self._stats()
         # style level of every rum, for "der nächste Schritt" (see levels.py)
         self.levels, self.expertness = levels.load(engine())
         self._usual_reviews: list[tuple[str, str, float]] = []  # see _taste_counts
@@ -1468,32 +1559,224 @@ class Sommelier:
         return frozenset(word for word, in rows)
 
     @staticmethod
-    def _stats() -> tuple[dict[str, str], Population]:
+    def _stats() -> tuple[dict[str, str], Population, dict[str, _Profile], dict[str, float]]:
         from sqlalchemy import text
         db = engine()
         with db.connect() as conn:
             rows = conn.execute(text(
-                # one row per rum (a long profile is split into several chunks)
-                f"SELECT DISTINCT ON (metadata_->>'ref') metadata_->>'ref', "
-                f"metadata_->>'country', (metadata_->>'price_eur')::float, "
-                f"coalesce((metadata_->>'abv')::float, 0), "
-                f"coalesce((metadata_->>'rating')::float, 0), "
-                f"coalesce((metadata_->>'age')::float, 0), "
-                f"coalesce((metadata_->>'ratings')::float, 0) FROM data_{config.TABLE} "
+                f"SELECT metadata_->>'ref', metadata_, text FROM data_{config.TABLE} "
                 "WHERE metadata_->>'kind' = 'rum' AND metadata_->>'part' = 'profile'")).all()
         db.dispose()
-        countries = {c.lower(): c for _, c, *_ in rows if c}
-        offer = [row for row in rows if row[2]]  # the rums one can buy, as for the prices
-        return countries, Population(
+        # A long profile can span several chunks: merge parsed profile fields per ref
+        by_ref: dict[str, tuple[dict, dict[str, str], bool]] = {}
+        for ref, meta, body in rows:
+            if not ref or not isinstance(meta, dict):
+                continue
+            fields = _fields(body or "")
+            unaged = "Age Statement: Unaged" in (body or "")
+            if ref not in by_ref:
+                by_ref[ref] = (meta, fields, unaged)
+            else:
+                prev_meta, prev_fields, prev_unaged = by_ref[ref]
+                for k, v in fields.items():
+                    prev_fields.setdefault(k, v)
+                if unaged and not prev_unaged:
+                    by_ref[ref] = (prev_meta, prev_fields, True)
+        profiles: dict[str, _Profile] = {}
+        df: Counter[str] = Counter()
+        stat_rows = []
+        for ref, (meta, fields, unaged) in by_ref.items():
+            c = meta.get("country") or ""
+            p = float(meta.get("price_eur") or 0)
+            a = float(meta.get("abv") or 0)
+            r = float(meta.get("rating") or 0)
+            y = float(meta.get("age") or 0)
+            cnt = float(meta.get("ratings") or 0)
+            stat_rows.append((ref, c, p, a, r, y, cnt))
+            top_notes = _csv_set(fields.get("Most mentioned notes", ""))
+            main_notes = _csv_set(fields.get("Aroma Profile", "")) | _csv_set(
+                fields.get("Taste Profile", ""))
+            finish = _csv_set(fields.get("Finish Profile", ""))
+            all_notes = top_notes | main_notes | finish
+            for note in all_notes:
+                df[note] += 1
+            occasions = _csv_set(fields.get("Style & occasion", ""))
+            style = _csv_set(fields.get("Style", ""))
+            distillation = fields.get("Distillation Method", "").lower()
+            aged: bool | None = (
+                False if (unaged or "white rum" in style) else
+                True if ("aged rum" in style or y > 0 or "mature & oaky" in occasions) else
+                None
+            )
+            profiles[ref] = _Profile(meta, top_notes, main_notes, finish, all_notes,
+                                     occasions, style, distillation, aged)
+        n_total = max(len(profiles), 1)
+        note_idf = {note: min(max(log2(n_total / (1 + count)) / 3.6, 0.7), 2.5)
+                    for note, count in df.items()}
+        countries = {c.lower(): c for _, c, *_ in stat_rows if c}
+        offer = [row for row in stat_rows if row[2]]  # the rums one can buy, as for the prices
+        pop = Population(
             sorted(p for _, _, p, *_ in offer),
-            sorted(a for _, _, _, a, *_ in rows if a),
+            sorted(a for _, _, _, a, *_ in stat_rows if a),
             sorted((p, r) for _, _, p, _, r, *_ in offer if r),
             {ref: p for ref, _, p, *_ in offer},
             {ref: {"price": p or 0, "alcohol": a, "age": y, "rating": r}
-             for ref, _, p, a, r, y, _ in rows},
+             for ref, _, p, a, r, y, _ in stat_rows},
             ages=sorted(y for *_, y, _ in offer if y),
-            counts=sorted(c for *_, c in offer),
+            counts=sorted(cnt for *_, cnt in offer),
             most_rated=[row[0] for row in sorted(offer, key=lambda row: -row[6])[:200]])
+        return countries, pop, profiles, note_idf
+
+    def _effective_profile(self, wishes: Wishes) -> dict:
+        """Profile specification from wishes.profile, lightly supplemented by explicit tastes."""
+        spec = dict(wishes.profile) if wishes.profile else {}
+        want = [t["words"][0] for t in wishes.tastes if t["wish"] == "want" and t["words"]]
+        avoid = [t["words"][0] for t in wishes.tastes if t["wish"] == "avoid" and t["words"]]
+        if spec:
+            if want:
+                spec["notes"] = list(dict.fromkeys(list(spec.get("notes", [])) + want))[:12]
+            if avoid:
+                spec["avoid_notes"] = list(dict.fromkeys(
+                    list(spec.get("avoid_notes", [])) + avoid))[:8]
+            return spec
+        if want:
+            return {"notes": want, **({"avoid_notes": avoid} if avoid else {})}
+        return {}
+
+    def _score_profile(self, prof: _Profile, spec: dict) -> float:
+        """0..1: how well a rum's structured RumX profile matches derived properties."""
+        got, total = 0.0, 0.0
+        notes = spec.get("notes") or []
+        if notes:
+            total += PROFILE_NOTES_W
+            w_hit, w_sum = 0.0, 0.0
+            for q in notes:
+                idf = self.note_idf.get(q, 1.5)
+                w_sum += idf
+                w_hit += idf * _note_hit(q, prof)
+            if w_sum > 0:
+                # matching ~60 % of the derived notes already counts as a strong profile hit
+                got += PROFILE_NOTES_W * min(1.0, (w_hit / w_sum) / 0.6)
+        avoid_notes = spec.get("avoid_notes") or []
+        if avoid_notes:
+            hits = sum(1 for q in avoid_notes if _note_hit(q, prof) >= 0.65)
+            got -= min(1.0, PROFILE_AVOID_W * hits)
+        if "aged" in spec:
+            total += PROFILE_AGED_W
+            if spec["aged"]:
+                got += (PROFILE_AGED_W if prof.aged is True else
+                        0.3 * PROFILE_AGED_W if prof.aged is None else -0.7 * PROFILE_AGED_W)
+            else:
+                got += (PROFILE_AGED_W if prof.aged is False else
+                        0.2 * PROFILE_AGED_W if prof.aged is None else -0.5 * PROFILE_AGED_W)
+        if "abv" in spec:
+            total += PROFILE_ABV_W
+            abv = float(prof.meta.get("abv") or 0)
+            lo, hi = spec["abv"]
+            if abv:
+                dist = ((lo - abv) if lo is not None and abv < lo else
+                        (abv - hi) if hi is not None and abv > hi else 0.0)
+                got += PROFILE_ABV_W if dist == 0.0 else PROFILE_ABV_W * max(-0.3, 1.0 - dist / 16.0)
+        if "material" in spec:
+            total += PROFILE_MATERIAL_W
+            mat = prof.meta.get("material") or ""
+            if mat == spec["material"]:
+                got += PROFILE_MATERIAL_W
+            elif mat:
+                got -= 0.6 * PROFILE_MATERIAL_W
+        if "distillation" in spec:
+            total += PROFILE_DISTILL_W
+            if spec["distillation"] == "pot":
+                if "pot" in prof.distillation:
+                    got += PROFILE_DISTILL_W
+                elif "column" in prof.distillation:
+                    got -= 0.15 * PROFILE_DISTILL_W
+            elif spec["distillation"] == "column":
+                if "column" in prof.distillation and "pot" not in prof.distillation:
+                    got += PROFILE_DISTILL_W
+        occasions = spec.get("occasions") or []
+        if occasions:
+            total += PROFILE_OCCASION_W
+            matched = sum(1 for o in occasions if o in prof.occasions)
+            if matched:
+                got += PROFILE_OCCASION_W * min(1.0, matched / len(occasions) + (
+                    0.2 if len(occasions) > 1 else 0.0))
+        if spec.get("real_rum") is True:
+            total += PROFILE_REAL_W
+            abv = float(prof.meta.get("abv") or 0)
+            not_rum = bool(prof.meta.get("spiced") or (0 < abv < RUM_MIN_ABV)
+                           or (prof.meta.get("spirit_drink") and abv < 54))
+            got += (-PROFILE_REAL_W if not_rum else
+                    0.0 if prof.meta.get("spirit_drink") else PROFILE_REAL_W)
+        if "sweet" in spec:
+            total += PROFILE_SWEET_W
+            sugar = prof.meta.get("sugar") or ""
+            is_sweet = (sugar == "sweetened" or "sweet & dessert" in prof.occasions
+                        or "sweet" in prof.top_notes)
+            is_dry = sugar == "unsweetened" or ("dry" in prof.main_notes and not is_sweet)
+            if spec["sweet"]:
+                got += PROFILE_SWEET_W if is_sweet else (-0.3 * PROFILE_SWEET_W if is_dry else 0.0)
+            else:
+                got += (PROFILE_SWEET_W if sugar == "unsweetened" else
+                        -0.8 * PROFILE_SWEET_W if is_sweet else 0.2 * PROFILE_SWEET_W)
+        if total <= 0:
+            return 0.0
+        raw = max(0.0, min(1.0, got / total))
+        ratings = float(prof.meta.get("ratings") or 0)
+        conf = 0.25 + 0.75 * min(1.0, log1p(ratings) / log1p(PROFILE_MIN_RATINGS))
+        return raw * conf
+
+    def _by_profile(self, spec: dict, wishes: Wishes, rum_filters: list[MetadataFilter],
+                    hard: list[MetadataFilter], extra: list[MetadataFilter],
+                    avoid: set[str], k: int) -> tuple[dict[str, float], dict[str, dict]]:
+        """Second candidate path: find rums whose structured RumX profile matches spec,
+        independently of whether reviews mention the use word ("baking", "whisky", "cigar")."""
+        if not (spec and self.profiles):
+            return {}, {}
+        base_filters = [f for f in rum_filters if f.key != "kind"]
+        pools: list[list[MetadataFilter]] = []
+        if extra:
+            pools.append(base_filters + extra)
+        if hard and len(hard) < len(extra):
+            pools.append(base_filters + hard)
+        if not pools:
+            pools.append(base_filters)
+        # For "günstig", also pull a budget-focused slice (<= NORMAL_PRICE) so 35-41 € bottles
+        # in the upper cheap quarter do not crowd out 14-30 € classics
+        if wishes.price == "low" and not (wishes.max_price or wishes.min_price):
+            pools.append(base_filters + hard + [
+                MetadataFilter(key="price_eur", value=NORMAL_PRICE, operator=FilterOperator.LTE),
+                MetadataFilter(key="price_eur", value=0, operator=FilterOperator.GT),
+            ])
+        # Without a price wish, also take an accessible-price slice so 300 € single casks
+        # do not crowd out well-fitting 25-90 € bottles from the profile pool
+        if not (wishes.max_price or wishes.min_price or wishes.price):
+            pools.append(base_filters + hard + [
+                MetadataFilter(key="price_eur", value=90.0, operator=FilterOperator.LTE),
+                MetadataFilter(key="price_eur", value=0, operator=FilterOperator.GT),
+            ])
+        scores: dict[str, float] = {}
+        meta: dict[str, dict] = {}
+        for flt in pools:
+            scored: list[tuple[float, str]] = []
+            fallback: list[tuple[float, str]] = []
+            for ref, prof in self.profiles.items():
+                if ref in avoid or not _passes(prof.meta, flt):
+                    continue
+                s = self._score_profile(prof, spec)
+                if s <= 0.15:
+                    continue
+                if len(prof.all_notes) >= 3 and (prof.meta.get("ratings") or 0) >= 5:
+                    scored.append((s, ref))
+                else:
+                    fallback.append((s, ref))
+            picked_pool = scored if len(scored) >= min(k, 5) else scored + fallback
+            picked_pool.sort(reverse=True)
+            for s, ref in picked_pool[:k]:
+                if s > scores.get(ref, 0.0):
+                    scores[ref] = s
+                    meta[ref] = self.profiles[ref].meta
+        return scores, meta
 
     def _pick(self, query: QueryBundle, rum_filters: list[MetadataFilter], wishes: Wishes,
               n_rums: int, candidates: int, avoid: set[str] = frozenset(),
@@ -1669,17 +1952,48 @@ class Sommelier:
                     like_fields.setdefault(ref, {}).update(
                         {k: v for k, v in _fields(hit.node.get_content()).items()
                          if k not in like_fields.get(ref, {})})
+        # Second candidate path: find and score rums by structured RumX profile properties
+        # (notes, ABV, aging, material, distillation, occasion, rum classification) so a rum
+        # that fits a use, pairing or gift enters even when reviews never mention the use word.
+        profile_spec = (self._effective_profile(wishes)
+                        if (not places and not bare and (not like or wishes.dislike)) else {})
+        profile_cand: dict[str, float] = {}
+        if profile_spec:
+            profile_cand, prof_meta = self._by_profile(
+                profile_spec, wishes, rum_filters, hard, extra, avoid, k)
+            for ref, m in prof_meta.items():
+                meta.setdefault(ref, m)
         for ref in avoid:
             relevance.pop(ref, None)
             use_score.pop(ref, None)
             like_score.pop(ref, None)
-        # rums found only for the use or the likeness count as the weakest match with the
-        # question
+            profile_cand.pop(ref, None)
+        # rums found only for the use, likeness or profile join the candidate set
         floor = min(relevance.values(), default=0.0)
-        for ref in list(use_score) + list(like_score):
+        question_fit = _spread(relevance)
+        for ref in list(use_score) + list(like_score) + list(profile_cand):
             relevance.setdefault(ref, floor)
         use_fit = _spread(use_score)
-        fits = dict(use_fit)
+        profile_fit: dict[str, float] = {}
+        if profile_spec:
+            for ref in relevance:
+                if ref in self.profiles:
+                    profile_fit[ref] = self._score_profile(self.profiles[ref], profile_spec)
+        if wishes.profile and profile_fit:
+            # Two equal paths to relevance (text match OR structured profile match) so a rum
+            # whose properties fit (e.g. Myers's Dark for baking, Doorly's for a whisky drinker)
+            # is not penalised for missing the use word in its reviews, while explicit use hits
+            # (e.g. Stroh 80 for Rumkugeln) still count via use_fit.
+            relevance = {ref: max(profile_fit.get(ref, 0.0), 0.55 * question_fit.get(ref, 0.0))
+                              + 0.2 * min(profile_fit.get(ref, 0.0), question_fit.get(ref, 0.0))
+                         for ref in relevance}
+            fits = {ref: 0.65 * use_fit.get(ref, 0.0) * (0.4 + 0.6 * profile_fit.get(ref, 0.0))
+                         + 0.7 * profile_fit.get(ref, 0.0)
+                    for ref in relevance}
+        else:
+            fits = dict(use_fit)
+            for ref, pf in profile_fit.items():
+                fits[ref] = fits.get(ref, 0.0) + 0.5 * pf
         for ref, fit_ in _spread(like_score).items():
             fits[ref] = fits.get(ref, 0.0) + fit_
         # "Wie Don Papa, nur weniger süß": penalising sweetness alone favours whatever is not
@@ -1758,9 +2072,9 @@ class Sommelier:
         # for variety, which wants the opposite.
         if wishes.variety or places or len(picked) < 2 or not relevance:
             return picked, step_up, {}
-        question_fit = _spread(relevance)
-        def fit(ref: str) -> float:  # 0..1: how well it matches the question or the use
-            return max(question_fit.get(ref, 0.0), use_fit.get(ref, 0.0))
+        def fit(ref: str) -> float:  # 0..1: how well it matches the question, use or profile
+            return max(question_fit.get(ref, 0.0), use_fit.get(ref, 0.0),
+                       profile_fit.get(ref, 0.0))
         anchor = max(picked, key=fit)
         # a rum the forum recommends is there for the advice, not for matching the words
         weak = [r for r in picked if r != anchor and r not in advised
