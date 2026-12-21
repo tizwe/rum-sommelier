@@ -291,6 +291,7 @@ CHEAPER_MANY = 0.9
 # Up to 15 % over budget a rum can still come as the "a bit more" option ("unter 30 €" ->
 # 34.50 €). Not after "um die 30 €": the range around it (AROUND) is the leeway already.
 STEP_UP = 1.15
+TIP_GAP = 0.1  # the tip fits at most this much worse than the best pick (relevance 0..1)
 # Without a word about price, an alternative to a rum stays in its price range: at most this
 # much dearer (see Sommelier._understand).
 ANCHOR = 1.5
@@ -1035,12 +1036,16 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
     unwanted_named = any(t["wish"] == "avoid" for t in w.tastes) and not (
         w.strength == "high" or w.min_abv or w.steps.get("alcohol") == "more" or w.cooking or listed)
 
-    def score(ref: str) -> float:
+    def match(ref: str) -> float:
+        """How well it fits what they asked for, without price and rating."""
         # 0..1: how well its texts match the question, relative to the other candidates
         s = (relevance[ref] - low) / (high - low) if high > low else 1.0
         s += WEIGHT * fits.get(ref, 0.0)
         want, unwanted = tastes.get(ref, (0.0, 0.0))
-        s += WEIGHT * (want - unwanted)
+        return s + WEIGHT * (want - unwanted)
+
+    def score(ref: str) -> float:
+        s = match(ref)
         # "Not sweet, not woody" is met best by raw high-proof distillates: a 93 % one came up in
         # 5 of 10 runs. Nobody who only names tastes means that, unless they ask for strong rum.
         if unwanted_named and abv[ref] > VERY_STRONG:
@@ -1177,7 +1182,15 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
             picked.sort(key=lambda r: price[r] or float("inf"))
         if not within or w.steps.get("price") in ("less", "between") or w.anchored or w.around:
             return picked, None
-        return picked, next((r for r in above if r not in picked), None)
+        # Going over their budget only pays if the rum fits clearly: better than the weakest
+        # pick (else it adds nothing, and the answer ended up saying it does not fit) and
+        # nearly as well as the best (so it is no filler; this also lets through a rum that
+        # fits as well as the only good pick and costs a cent more than the budget).
+        if not picked:
+            return picked, None
+        fit = {r: match(r) for r in picked}
+        floor = max(min(fit.values()), max(fit.values()) - TIP_GAP)
+        return picked, next((r for r in above if r not in picked and match(r) > floor), None)
     picked = best(ordered)
     if cheap or w.steps.get("price"):
         # "günstig": the cheapest first. After "etwas mehr" the answer talks in prices
