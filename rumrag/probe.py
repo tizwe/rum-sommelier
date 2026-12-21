@@ -10,6 +10,7 @@ The file is meant for reading through, to find weak spots in the prompt and the 
 Results go to data/probe/ (git-ignored, because they quote reviews).
 """
 import ast
+import json
 import os
 import re
 import time
@@ -196,6 +197,25 @@ def _picks_only(sommelier: Sommelier):
     return restore
 
 
+class _CachedUnderstand:
+    """Stands in for the first step's model: replies are kept in a JSON file, keyed by the
+    question and the earlier wishes (not the chat history, which holds the previous answer
+    and so differs between answer models). Runs with different answer models then get the
+    same wishes, and the first step is paid for once."""
+
+    def __init__(self, llm, path: str):
+        self.llm, self.path = llm, Path(path)
+        self.cache = json.loads(self.path.read_text()) if self.path.exists() else {}
+        self.model = getattr(llm, "model", "?")
+
+    def predict(self, prompt, **kwargs) -> str:
+        key = json.dumps([kwargs.get("question"), kwargs.get("previous")], ensure_ascii=False)
+        if key not in self.cache:
+            self.cache[key] = self.llm.predict(prompt, **kwargs)
+            self.path.write_text(json.dumps(self.cache, ensure_ascii=False, indent=1))
+        return self.cache[key]
+
+
 def load_questions(path: str) -> list:
     """A list in the same format as QUESTIONS, from a file ("QUESTIONS = [...]" or just the
     list). It is read as a plain Python value, never run as code."""
@@ -212,12 +232,13 @@ def load_questions(path: str) -> list:
 def probe(provider: str | None = None, model: str | None = None, only: list[int] | None = None,
           pause: float | None = None, questions_file: str | None = None,
           understand: str | None = None, bare: bool = False, lean: bool = False,
-          picks_only: bool = False) -> Path:
+          picks_only: bool = False, understand_cache: str | None = None) -> Path:
     """understand: "provider:model" for the first step (message -> wishes), "same" for the
     answer's model; default UNDERSTAND_LLM from .env, like the app.
     bare: ask the model alone (see _ask_bare); needs no database.
     lean: the first step without the rules added for a small model (see wishes.PATCHES).
-    picks_only: no answer model, only the first step calls a model (see _picks_only)."""
+    picks_only: no answer model, only the first step calls a model (see _picks_only).
+    understand_cache: JSON file for the first step's replies (see _CachedUnderstand)."""
     if lean:
         os.environ["UNDERSTAND_PROMPT"] = "lean"
     cases = load_questions(questions_file) if questions_file else QUESTIONS
@@ -230,6 +251,8 @@ def probe(provider: str | None = None, model: str | None = None, only: list[int]
     llm = make_llm(*pair) if picks_only else make_llm(provider, model)
     model_name = getattr(llm, "model", model or "?")
     understand_llm = (llm if picks_only else make_llm(*pair)) if pair and not bare else None
+    if understand_cache and understand_llm:
+        understand_llm = _CachedUnderstand(understand_llm, understand_cache)
     if picks_only:
         model_name = f"nur Auswahl, kein Antwortmodell · Verstehen: {model_name}"
     elif understand_llm:

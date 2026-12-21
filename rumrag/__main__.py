@@ -52,6 +52,9 @@ def main() -> None:
     p.add_argument("--nur-auswahl", dest="picks_only", action="store_true",
                    help="only which rums are picked: no answer model, only the first step "
                    "calls a model (--understand or UNDERSTAND_LLM, else --provider/--model)")
+    p.add_argument("--understand-cache", dest="understand_cache", help="JSON file: replies of "
+                   "the first step are saved there and reused, so that runs with different "
+                   "answer models get the same wishes")
     v = sub.add_parser("variety", help="ask many recommendation questions and count how often "
                                        "each rum is picked (data/probe/variety-*.md)")
     v.add_argument("--questions", help="file with your own list of questions")
@@ -92,7 +95,7 @@ def main() -> None:
         from .probe import probe
         only = [int(n) for n in args.only.split(",")] if args.only else None
         probe(args.provider, args.model, only, args.pause, args.questions, args.understand,
-              args.bare, args.lean, args.picks_only)
+              args.bare, args.lean, args.picks_only, args.understand_cache)
     else:
         from .sommelier import Sommelier
         sommelier = Sommelier()
