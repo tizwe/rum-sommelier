@@ -274,6 +274,10 @@ DOUBLING = 0.15  # without a word about price: minus this per doubling above NOR
 # ... the price where that starts, in euros. A fixed price, not a quantile: RumX lists many
 # single-cask bottlings (20 bottles each) that count as much as a rum sold in millions
 NORMAL_PRICE = 30.0
+# "günstig" without a number: on top of the bonus within the cheapest quarter, minus this per
+# doubling of the price. Without it the price stopped counting once the cheapest matches were
+# shown: "und sonst?" after "Rum zum Backen" gave 33 € and 39 € after 21-25 €.
+LOW_DOUBLING = 0.5
 POOR = 0.4      # minus this for the first rating point below POOR_BELOW, less for each further one
 # "der bestbewertete Rum": a 9.9 from three members says little, so a ranking by rating
 # counts only rums that at least this many members rated
@@ -944,6 +948,7 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
     # "über 50 €": the brake starts at their lower limit, so 55 € is no worse than 50 €,
     # but a 2,750 € rarity no longer wins on its rating alone
     normal_price = max(NORMAL_PRICE, w.min_price or 0)
+    cheap_end = all_prices[int(CHEAP * (len(all_prices) - 1))] if all_prices else NORMAL_PRICE
     poor_rating = all_ratings[int(POOR_BELOW * (len(all_ratings) - 1))] if all_ratings else 0
 
     unwanted_named = any(t["wish"] == "avoid" for t in w.tastes) and not (
@@ -962,6 +967,9 @@ def rank(relevance: dict[str, float], meta: dict[str, dict], w: Wishes,
         fit = _price_fit(price[ref], all_prices, w)
         if fit is not None:
             s += WEIGHT * fit
+        if w.price == "low" and not w.max_price and price[ref] and not listed:
+            # relative to the upper end of the cheap quarter: a rum there loses nothing
+            s -= LOW_DOUBLING * math.log2(price[ref] / cheap_end)
         # A limit only taken from the rums talked about ("so etwas wie Zacapa", "nächster
         # Schritt") is no budget they named: within it, dearer rums are braked as without one.
         # Otherwise 35 € and 70 € count the same under a 75 € limit.
