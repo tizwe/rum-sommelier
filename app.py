@@ -64,10 +64,9 @@ I18N: dict[str, dict] = {
         ],
         "chat_placeholder": "Was magst du? Aromen, Anlass, Budget ...",
         "new_chat": "Neuer Chat",
-        "ai_model": "KI-Modell",
-        "provider": "Anbieter",
-        "model": "Modell",
-        "ollama_caption": "Läuft auf deinem Rechner, kostenlos. Braucht eine laufende Ollama-App.",
+        "about": "Ein RAG-Sommelier: Er sucht passende Rums und Bewertungen aus den Daten von "
+                 "RumX und schreibt daraus seine Antwort.",
+        "github": "Code auf GitHub",
         "vignette_caption": "Tasting Notes · Community-Wissen",
         "splash_text": "Das Glas wird schon mal geschwenkt ...",
         "splash_update": "Frisch verbessert: Ein Update wird gerade eingespielt, gleich geht's weiter ...",
@@ -100,9 +99,9 @@ I18N: dict[str, dict] = {
         "err_max_tokens": ("Mitten im Logbuch-Eintrag ist mir die Tinte ausgegangen, die Antwort "
                            "wurde zu lang. Frag gern nochmal, vielleicht etwas enger gefasst."),
         "err_no_reply": "{provider} hat nicht geantwortet. {hint}",
-        "hint_rate": "Anfragelimit erreicht. Gratis-Kontingente sind klein: später nochmal oder anderes Modell.",
-        "hint_busy": "Das Modell ist gerade überlastet. Versuch es gleich nochmal oder wähle ein anderes.",
-        "hint_404": "Dieses Modell gibt es nicht (mehr). Wähle ein anderes, die Liste prüft das stündlich.",
+        "hint_rate": "Anfragelimit erreicht. Versuch es später nochmal.",
+        "hint_busy": "Das Modell ist gerade überlastet. Versuch es später nochmal.",
+        "hint_404": "Dieses Modell gibt es nicht (mehr). Versuch es später nochmal.",
         "hint_auth": "Der API-Key fehlt oder ist ungültig.",
         "hint_ollama": "Läuft die Ollama-App, und ist das Modell installiert (ollama list)?",
         "switch_label": "**DE** · EN",
@@ -155,10 +154,9 @@ I18N: dict[str, dict] = {
         ],
         "chat_placeholder": "What do you like? Flavors, occasion, budget ...",
         "new_chat": "New chat",
-        "ai_model": "AI Model",
-        "provider": "Provider",
-        "model": "Model",
-        "ollama_caption": "Runs locally on your machine for free. Requires a running Ollama app.",
+        "about": "A RAG sommelier: it looks up matching rums and reviews in RumX's data and "
+                 "writes its answer from them.",
+        "github": "Code on GitHub",
         "vignette_caption": "Tasting Notes · Community Wisdom",
         "splash_text": "Swirling the glass ...",
         "splash_update": "Freshly improved: an update is being installed, back in a moment ...",
@@ -191,9 +189,9 @@ I18N: dict[str, dict] = {
         "err_max_tokens": ("Ran out of ink mid-logbook entry — the answer got too long. "
                            "Feel free to ask again, maybe a bit more focused."),
         "err_no_reply": "{provider} did not respond. {hint}",
-        "hint_rate": "Rate limit reached. Free tiers are small: try again later or pick another model.",
-        "hint_busy": "This model is currently overloaded. Try again shortly or pick another one.",
-        "hint_404": "This model is no longer available. Pick another — the list refreshes hourly.",
+        "hint_rate": "Rate limit reached. Please try again later.",
+        "hint_busy": "This model is currently overloaded. Please try again later.",
+        "hint_404": "This model is no longer available. Please try again later.",
         "hint_auth": "The API key is missing or invalid.",
         "hint_ollama": "Is the Ollama app running and the model installed (ollama list)?",
         "switch_label": "DE · **EN**",
@@ -1426,19 +1424,11 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
-    st.subheader(T["ai_model"])
-    # Ollama only where it runs (on your own computer, not on the hosted demo), the others
-    # only with a key set up for the app
-    providers = [p for p in LABELS if (ollama_models() if p == "ollama"
-                                       else os.getenv(KEY_ENV[p]))] or [config.LLM_PROVIDER]
-    default = providers.index(config.LLM_PROVIDER) if config.LLM_PROVIDER in providers else 0
-    provider = st.selectbox(T["provider"], providers, index=default,
-                            format_func=LABELS.get, filter_mode=None)
-    options, default_model = model_options(provider)
-    model = st.selectbox(T["model"], options, index=default_model,
-                         key=f"model_{provider}", filter_mode=None)
-    if provider == "ollama":
-        st.caption(T["ollama_caption"])
+    # The answer model is set by the owner (LLM_PROVIDER / LLM_MODEL), not chosen by visitors
+    provider, model = config.LLM_PROVIDER, config.LLM_MODEL
+    options, _ = model_options(provider)  # the next one answers when this one is busy
+    st.caption(T["about"])
+    st.markdown(f"[{T['github']}](https://github.com/tizwe/rum-sommelier)")
     st.divider()
     if st.button(T["feedback"], icon=":material/rate_review:", width="stretch"):
         feedback_dialog(f"{provider}:{model}")
