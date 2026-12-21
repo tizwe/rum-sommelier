@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 410" width="960" height="410" role="img" aria-labelledby="sys-t sys-d">
   <title id="sys-t">System Architecture</title>
-  <desc id="sys-d">High-level system architecture: User connects to Streamlit App and RAG Engine, which queries PostgreSQL with pgvector and LLM APIs. Weekly GitHub Actions jobs sync RumX data into PostgreSQL.</desc>
+  <desc id="sys-d">High-level system architecture: User connects to Streamlit App and RAG Engine, which queries PostgreSQL with pgvector and LLM APIs. Nightly GitHub Actions jobs sync RumX data into PostgreSQL.</desc>
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
@@ -45,7 +45,7 @@
   <rect x="418" y="102" width="176" height="74" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3"/>
   <text x="506" y="131" text-anchor="middle" class="t box-title">RAG Engine</text>
   <text x="506" y="149" text-anchor="middle" class="t box-sub">LlamaIndex · e5-small</text>
-  <text x="506" y="164" text-anchor="middle" class="t box-sub">NameIndex · Re-ranking</text>
+  <text x="506" y="164" text-anchor="middle" class="t box-sub">Profiles · NameIndex · Rank</text>
 
   <!-- LLM Providers -->
   <rect x="706" y="92" width="226" height="94" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3"/>
@@ -67,10 +67,10 @@
   <text x="100" y="322" text-anchor="middle" class="t box-sub">~10k rum profiles</text>
   <text x="100" y="338" text-anchor="middle" class="t box-sub">Reviews &amp; forum</text>
 
-  <!-- GitHub Actions Weekly Sync -->
+  <!-- GitHub Actions Nightly Sync -->
   <rect x="228" y="274" width="194" height="82" rx="6" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2"/>
   <text x="325" y="302" text-anchor="middle" class="t box-title">GitHub Actions Sync</text>
-  <text x="325" y="320" text-anchor="middle" class="t box-sub">Weekly diff (Sat &amp; Sun)</text>
+  <text x="325" y="320" text-anchor="middle" class="t box-sub">Nightly diff (2h batch)</text>
   <text x="325" y="336" text-anchor="middle" class="t box-sub">Metadata update / re-embed</text>
 
   <!-- PostgreSQL + pgvector (classic cylinder database shape) -->

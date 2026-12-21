@@ -36,17 +36,28 @@ metadata, not embedded: embeddings can't compare numbers.
 **Understand.** A first LLM call turns the message into JSON: an English search
 query (the reviews are English, most questions German), the intent (recommendation,
 question about a rum, general question, off-topic, or too unclear, which gets a question
-back) and the wishes (budget, "günstig",
-strength, age, origin, cane juice or molasses, what it's for, rums named or referred to).
-Follow-ups like "zu teuer" or "noch stärker" are worked out in code from the rums suggested
-last.
+back), explicit wishes (budget, "günstig", strength, age, origin, cane juice or molasses,
+what it's for, rums named or referred to), and—for purposes, pairings, gifts or other
+drinks (baking, Mai Tai, cigar, whisky drinker)—a soft *target rum profile* (tasting notes,
+ABV range, aging, base material, distillation, occasion) derived from rum-expert knowledge
+with no hardcoded lookup tables. Follow-ups like "zu teuer" or "noch stärker" are worked
+out in code from the rums suggested last.
 
-**Retrieve and re-rank.** Vector and keyword search each collect candidates; they are
-merged by reciprocal rank fusion, counting each rum by its best chunk. The wishes then
-re-rank about 20 candidates instead of filtering them, so a rum slightly over budget can
-still come as an "a few euros more" tip. "Cheap" or "strong" are measured against all rums,
-not just the candidates. If a forum thread matches the question, the rums its members
-recommend join the candidates, so the answer can pass on their advice with real bottles.
+**Retrieve and re-rank.** Two parallel paths collect candidates before re-ranking:
+1. *Text search:* vector and keyword search each collect candidates, merged by reciprocal
+   rank fusion (counting each rum by its best chunk).
+2. *Profile matching:* all ~10,000 structured RumX profiles (aroma/taste/finish notes,
+   most-mentioned notes, ABV, aging, base material, distillation, style & occasion) are
+   loaded in memory at startup and scored against the derived target profile with
+   IDF-weighted note matching—so a rum whose properties fit (e.g. *Myers's Dark* for
+   baking) enters even when reviews never mention the use word.
+
+The wishes then re-rank the combined candidate pool instead of hard-filtering everything,
+so a rum slightly over budget can still come as an "a few euros more" tip. "Cheap" or
+"strong" are measured against all rums, not just the candidates, with a moderate bonus
+within the cheap quarter so fit still beats a few euros difference. If a forum thread
+matches the question, the rums its members recommend join the candidates, so the answer
+can pass on their advice with real bottles.
 
 Tastes ("nicht holzig", "mit Banane") are counted over *all* reviews of each candidate and
 compared with what is usual for a rum, because a search for "dry rum" mostly finds the
@@ -93,7 +104,9 @@ that are not in the notes), rums that don't exist, wrong premises, prompt inject
 follow-ups across several messages and language switches. Each question also lists the
 time per step and which safety nets fired (a JSON retry, a repaired citation ...), so a
 prompt change that leans on them more shows up. `--questions FILE` runs your own list,
-`--bare` asks the same model without RAG for comparison.
+`--bare` asks the same model without RAG for comparison, `--nur-auswahl` tests candidate
+selection without an answer model, and `--understand-cache FILE` reuses the first step's
+JSON replies across runs.
 
 `python -m rumrag variety` asks 40 different recommendation questions and counts how often
 each rum is picked, to see whether a few bottles come up for everything.
@@ -146,6 +159,7 @@ RumX's `robots.txt` allows.
 | `rumrag/sommelier.py` | Retrieval, context building, answer prompt, citation repair |
 | `rumrag/names.py` | Finding rums by name |
 | `rumrag/awards.py` | RumX Community Awards from the profiles |
+| `rumrag/levels.py` | Rum style levels for "next step" recommendations |
 | `rumrag/probe.py`, `variety.py` | Test runs with fixed question sets; how varied the picks are |
 | `rumrag/setup.py`, `config.py`, `models.py` | Embedding model, LLM providers, database |
 | `app.py` | Streamlit chat app |
