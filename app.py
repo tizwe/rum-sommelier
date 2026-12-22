@@ -1656,54 +1656,54 @@ const markLatestTurn = () => {
   }
   return msgs.length;
 };
-const detachStickyBottom = (scroller) => {
-  if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 2) return;
-  if (scroller.scrollTop === 0) {
-    scroller.scrollTop = 1;
-    win.requestAnimationFrame(() => {
-      if (scroller.scrollTop <= 2) scroller.scrollTop = 0;
-    });
-  }
+// Streamlit keeps a chat scrolled to its end by setting scrollTop, frame by frame. That pulled
+// against scrollQuestionToTop: the page shook and the question ended up above the visible part.
+// So those writes are ignored; this script scrolls with scrollTo, visitors scroll as usual.
+const blockAutoScroll = () => {
+  const main = doc.getElementById("stMain");
+  if (!main || Object.hasOwn(main, "scrollTop")) return;
+  const native = Object.getOwnPropertyDescriptor(win.Element.prototype, "scrollTop");
+  let told = 0;
+  Object.defineProperty(main, "scrollTop", {
+    configurable: true,
+    get() { return native.get.call(this); },
+    set() {
+      // Streamlit stops trying once its animation is interrupted and the page scrolls
+      if (told) return;
+      told = win.setTimeout(() => {
+        main.dispatchEvent(new win.Event("pointerdown"));
+        win.setTimeout(() => { main.dispatchEvent(new win.Event("scroll")); told = 0; }, 25);
+      }, 150);
+    },
+  });
 };
+blockAutoScroll();
 let scrollRaf = 0;
 let scrollTimer = 0;
+const glideToQuestion = () => {
+  const userMsgs = doc.querySelectorAll('[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])');
+  const lastUser = userMsgs[userMsgs.length - 1];
+  const scroller = findScroller();
+  if (!lastUser || !scroller) return;
+  const topPad = win.innerWidth <= 640 ? 58 : 44;
+  let target = Math.round(
+    scroller.scrollTop + (lastUser.getBoundingClientRect().top - scroller.getBoundingClientRect().top) - topPad
+  );
+  if (target < 40) target = 0;  // the first question already is at the top: no small jerk
+  if (Math.abs(target - scroller.scrollTop) > 4) {
+    scroller.scrollTo({ top: target, behavior: "smooth" });
+  }
+};
 const scrollQuestionToTop = () => {
-  markLatestTurn();
   if (scrollRaf) win.cancelAnimationFrame(scrollRaf);
   scrollRaf = win.requestAnimationFrame(() => {
     scrollRaf = 0;
-    const userMsgs = doc.querySelectorAll('[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])');
-    const lastUser = userMsgs[userMsgs.length - 1];
-    const scroller = findScroller();
-    if (!lastUser || !scroller) return;
-    const topPad = win.innerWidth <= 640 ? 58 : 44;
-    const target = Math.max(
-      0,
-      Math.round(scroller.scrollTop + (lastUser.getBoundingClientRect().top - scroller.getBoundingClientRect().top) - topPad)
-    );
-    if (Math.abs(target - scroller.scrollTop) > 4) {
-      scroller.scrollTo({ top: target, behavior: "smooth" });
-    } else {
-      detachStickyBottom(scroller);
-    }
+    glideToQuestion();
   });
   if (scrollTimer) win.clearTimeout(scrollTimer);
-  scrollTimer = win.setTimeout(() => {
+  scrollTimer = win.setTimeout(() => {  // again, in case the layout was not final yet
     if (Date.now() > (win._rumWantScroll || 0) || !doc.querySelector(".thinking")) return;
-    const userMsgs = doc.querySelectorAll('[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])');
-    const lastUser = userMsgs[userMsgs.length - 1];
-    const scroller = findScroller();
-    if (!lastUser || !scroller) return;
-    const topPad = win.innerWidth <= 640 ? 58 : 44;
-    const target = Math.max(
-      0,
-      Math.round(scroller.scrollTop + (lastUser.getBoundingClientRect().top - scroller.getBoundingClientRect().top) - topPad)
-    );
-    if (Math.abs(target - scroller.scrollTop) > 12) {
-      scroller.scrollTo({ top: target, behavior: "smooth" });
-    } else {
-      detachStickyBottom(scroller);
-    }
+    glideToQuestion();
   }, 220);
 };
 if (win._rumUserScroll) {
@@ -1733,6 +1733,7 @@ if (win._rumScrollObs) win._rumScrollObs.disconnect();
 win._rumDomMsgs = markLatestTurn();
 win._rumWasThinking = Boolean(doc.querySelector(".thinking"));
 win._rumScrollObs = new MutationObserver(() => {
+  blockAutoScroll();
   const count = markLatestTurn();
   const thinkingNow = Boolean(doc.querySelector(".thinking"));
   if (thinkingNow && (!win._rumWasThinking || count > (win._rumDomMsgs || 0))) {
