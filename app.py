@@ -793,6 +793,11 @@ div:has(> [data-testid="stSidebarResizeHandle"]),
     margin-left: auto;
     margin-bottom: 1.2rem;
 }}
+/* Space above a follow-up question, so that nothing of the previous answer shows above it
+   once it is scrolled to the top (glideToQuestion; at most 58px from the edge). */
+div:has(> [data-testid="stChatMessage"]) ~ div > [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {{
+    margin-top: 1.75rem;
+}}
 [data-testid="stChatMessageAvatarUser"] {{
     display: none !important;
 }}
@@ -1685,7 +1690,10 @@ const glideToQuestion = () => {
   const lastUser = userMsgs[userMsgs.length - 1];
   const scroller = findScroller();
   if (!lastUser || !scroller) return;
-  const topPad = win.innerWidth <= 640 ? 58 : 44;
+  // close to the edge, but below the DE/EN switch where the two would overlap (narrow windows)
+  const lang = doc.querySelector(".st-key-lang_switch");
+  const overlaps = lang && lastUser.getBoundingClientRect().right > lang.getBoundingClientRect().left;
+  const topPad = overlaps ? 58 : 24;
   let target = Math.round(
     scroller.scrollTop + (lastUser.getBoundingClientRect().top - scroller.getBoundingClientRect().top) - topPad
   );
