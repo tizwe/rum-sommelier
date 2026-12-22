@@ -153,7 +153,7 @@ RumX's `robots.txt` allows.
 | `rumrag/scrape.py`, `scrape_forum.py` | Fetch rum pages and forum threads |
 | `rumrag/ingest.py` | Documents, chunking, embeddings, pgvector |
 | `rumrag/update.py`, `.github/workflows/update.yml` | Nightly update of prices, reviews, rums and forum threads |
-| `.github/workflows/keepalive.yml` | Opens the demo every 6 hours so that it doesn't fall asleep |
+| `.github/workflows/keepalive.yml` | Opens the demo every 3 hours so that it doesn't fall asleep |
 | `rumrag/wishes.py` | The UNDERSTAND prompt, parsing its JSON, re-ranking |
 | `rumrag/tastes.py` | Counting tastes over all reviews of a rum |
 | `rumrag/sommelier.py` | Retrieval, context building, answer prompt, citation repair |

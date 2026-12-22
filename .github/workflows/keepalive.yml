@@ -2,11 +2,13 @@
 # without visitors. A plain HTTP request does not count as a visit (the app only runs once a
 # browser opens its websocket), so a headless browser opens the page, and if it already
 # sleeps, presses the wake-up button.
+# Every 3 hours, because GitHub starts scheduled jobs hours late or skips them: with a run
+# planned every 6 hours, 13.5 hours passed between two visits and the app fell asleep.
 name: Keep demo awake
 
 on:
   schedule:
-    - cron: "17 */6 * * *"  # every 6 hours (UTC)
+    - cron: "43 */3 * * *"  # every 3 hours (UTC)
   workflow_dispatch:
 
 jobs:

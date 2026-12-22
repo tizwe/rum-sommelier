@@ -11,8 +11,17 @@ import time
 import urllib.parse
 from pathlib import Path
 
-import httpx
 import streamlit as st
+
+# Hides Streamlit's own running icons (top right) and the Streamlit Cloud toolbar. Sent before
+# the slower imports below: after a cold start those take long enough for the icons to show.
+# st.html with nothing but a style takes up no space on the page.
+st.html("""<style>
+[data-testid="stStatusWidget"],
+[data-testid="stToolbarActions"] { display: none !important; }
+</style>""")
+
+import httpx  # noqa: E402
 
 # Hosted on Streamlit Community Cloud there is no .env: keys and the database address come
 # from the app's secrets. Copy them into the environment before rumrag reads its config.
@@ -274,8 +283,6 @@ header[data-testid="stHeader"] button,
 [data-testid="stExpandSidebarButton"] * {{
     pointer-events: auto !important;
 }}
-[data-testid="stStatusWidget"],
-[data-testid="stToolbarActions"] {{ display: none !important; }}
 [data-testid="stExpandSidebarButton"],
 [data-testid="stSidebarCollapseButton"] {{
     visibility: visible !important;
