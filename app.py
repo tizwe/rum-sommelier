@@ -104,8 +104,7 @@ I18N: dict[str, dict] = {
         "more_matches_caption": "Gefunden, aber in der Antwort nicht verwendet.",
         "busy_retry": "Ein Modell ist überlastet, frage {model} ...",
         "fallback_note": "{model} war überlastet, geantwortet hat {provider} ({current}).",
-        "err_limit": ("Für heute sind die {limit} Fragen der Demo aufgebraucht. Morgen geht's "
-                      "weiter, oder trag links einen eigenen API-Key ein."),
+        "err_limit": "Für heute sind die {limit} Fragen der Demo aufgebraucht. Morgen geht's weiter.",
         "err_db": ("Bei der Suche in den Rums ist etwas schiefgegangen. Versuch es "
                    "nochmal oder frag etwas anders."),
         "err_max_tokens": ("Mitten im Logbuch-Eintrag ist mir die Tinte ausgegangen, die Antwort "
@@ -197,8 +196,7 @@ I18N: dict[str, dict] = {
         "more_matches_caption": "Found during search, but not cited in the answer.",
         "busy_retry": "One model is overloaded, asking {model} ...",
         "fallback_note": "{model} was overloaded, answered by {provider} ({current}).",
-        "err_limit": ("Today's {limit} demo questions are used up. Come back tomorrow, "
-                      "or enter your own API key in the sidebar."),
+        "err_limit": "Today's {limit} demo questions are used up. Come back tomorrow.",
         "err_db": ("Something went wrong while searching the rums. Try again "
                    "or rephrase your question."),
         "err_max_tokens": ("Ran out of ink mid-logbook entry — the answer got too long. "
@@ -800,6 +798,11 @@ div:has(> [data-testid="stChatMessage"]) ~ div > [data-testid="stChatMessage"]:h
 }}
 [data-testid="stChatMessageAvatarUser"] {{
     display: none !important;
+}}
+/* The browser would otherwise move the page along when messages are drawn anew (scroll
+   anchoring): the question left the top as soon as its answer was finished. */
+[data-testid="stMain"] {{
+    overflow-anchor: none;
 }}
 /* Assistant reply: open editorial text with circular oil-painted avatar */
 [data-testid="stChatMessage"]:has(img[data-testid="stChatMessageAvatarImage"]) {{
@@ -1555,7 +1558,6 @@ with st.sidebar:
     st.markdown(SIDEBAR_BRAND_HTML, unsafe_allow_html=True)
     # The answer model is set by the owner (LLM_PROVIDER / LLM_MODEL), not chosen by visitors
     provider, model = config.LLM_PROVIDER, config.LLM_MODEL
-    options, _ = model_options(provider)  # the next one answers when this one is busy
     if st.button(T["new_chat"], icon=":material/add_comment:", width="stretch"):
         if st.session_state.messages:
             st.session_state.messages = []
@@ -1755,7 +1757,9 @@ win._rumScrollObs = new MutationObserver(() => {
   win._rumDomMsgs = count;
   win._rumWasThinking = thinkingNow;
 });
-win._rumScrollObs.observe(doc.getElementById("stMain") || doc.body, {childList: true, subtree: true});
+// The whole page, not #stMain: Streamlit replaces that element while the page loads, and an
+// observer on the old one would notice nothing.
+win._rumScrollObs.observe(doc.body, {childList: true, subtree: true});
 
 if (win._rumEE) doc.removeEventListener("click", win._rumEE);
 win._rumEE = (ev) => {
@@ -1940,9 +1944,12 @@ win._rumEE = (ev) => {
 doc.addEventListener("click", win._rumEE);
 </script>""", height=1, alt="rum-counter")
 
+# All messages, also the new question and its answer below, are in one container: so they have
+# the same place on the page after the final st.rerun() and are not drawn twice for a moment.
+chat = st.container()
 for msg in st.session_state.messages:
     avatar = str(LOGO_PATH) if msg["role"] == "assistant" else None
-    with st.chat_message(msg["role"], avatar=avatar):
+    with chat.chat_message(msg["role"], avatar=avatar):
         if msg.get("error"):
             st.error(msg["content"])
             if msg.get("detail"):  # only with SHOW_ERRORS=1, see top
@@ -1983,25 +1990,24 @@ if question:
                      if m["role"] == "assistant" and not m.get("error")), None)
     understood: dict = {}  # filled by ask with this question's wishes
     st.session_state.messages.append({"role": "user", "content": question})
-    st.chat_message("user").markdown(question)
-    with st.chat_message("assistant", avatar=str(LOGO_PATH)):
+    chat.chat_message("user").markdown(question)
+    with chat.chat_message("assistant", avatar=str(LOGO_PATH)):
         # Overloaded or rate-limited (free tiers often are): ask the next model of the same
         # provider, then the paid fallback, instead of showing an error. Not for a wrong key
         # or an unknown model.
         hosted = provider != "ollama"  # runs on the owner's keys
-        chain = [(provider, model)] + [(provider, m) for m in options if m != model][:1]
-        if hosted and FALLBACK and FALLBACK[0] != provider and os.getenv(KEY_ENV[FALLBACK[0]]):
-            chain.append(FALLBACK)
         # The first step (message -> search wishes, a short JSON) may run on a free small model
         # (UNDERSTAND_LLM), on the owner's keys only. Each try is (answer model, understanding
         # model or None = the same); if the understanding model is the busy one, the answer's
         # model does both.
         understand = (config.UNDERSTAND_LLM if hosted and config.UNDERSTAND_LLM
                       and os.getenv(KEY_ENV.get(config.UNDERSTAND_LLM[0], "")) else None)
-        tries = [(answer_model, understand if i == 0 else None)
-                 for i, answer_model in enumerate(chain)]
-        if understand and understand != chain[0]:
-            tries.insert(1, (chain[0], None))
+        tries: list[tuple[tuple[str, str], tuple[str, str] | None]] = [
+            ((provider, model), understand),
+        ]
+        if understand and understand != (provider, model):
+            tries.append(((provider, model), None))
+        fallbacks_loaded = False
         phrases = random.sample(THINKING, len(THINKING))
         thinking = st.empty()
         _show_thinking(thinking, phrases[0])
@@ -2010,7 +2016,9 @@ if question:
             if hosted and count_question() > DAILY_LIMIT:
                 raise LimitReached()
             client = sommelier()
-            for i, ((prov, current), first) in enumerate(tries):
+            i = 0
+            while i < len(tries):
+                (prov, current), first = tries[i]
                 try:
                     llm = owner_llm(prov, current)
                     understand_llm = owner_llm(*first) if first else None
@@ -2025,9 +2033,21 @@ if question:
                         thinking, phrases, live=live)
                     break
                 except Exception as e:
-                    if not (is_busy(e) and i + 1 < len(tries)):
+                    if not is_busy(e):
                         raise
-                    _show_thinking(thinking, T["busy_retry"].format(model=tries[i + 1][0][1]))
+                    if i + 1 == len(tries) and not fallbacks_loaded:
+                        # Check which backup model is still served only when the main model is
+                        # actually overloaded, instead of on every page load.
+                        fallbacks_loaded = True
+                        options, _ = model_options(provider)
+                        tries += [((provider, m), None) for m in options if m != model][:1]
+                        if (hosted and FALLBACK and FALLBACK[0] != provider
+                                and os.getenv(KEY_ENV[FALLBACK[0]])):
+                            tries.append((FALLBACK, None))
+                    if i + 1 >= len(tries):
+                        raise
+                    i += 1
+                    _show_thinking(thinking, T["busy_retry"].format(model=tries[i][0][1]))
         except Exception as e:  # e.g. Ollama not running, wrong key, unknown model name
             thinking.empty()
             if not isinstance(e, LimitReached):
