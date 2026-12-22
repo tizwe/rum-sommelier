@@ -62,6 +62,21 @@ class NameIndex:
         self.unknown = math.log(n)  # a word in no name at all ("Glenfiddich") says the most
 
     @classmethod
+    def from_rows(cls, rows: list[tuple[str, dict, str]]) -> "NameIndex":
+        """Build from shared profile rows (ref, metadata_, text), matching from_db()."""
+        by_rum: dict[tuple[str, str], int | None] = {}
+        for ref, meta, body in rows:
+            if not ref or not isinstance(meta, dict):
+                continue
+            key = (ref, meta.get("name"))
+            m = re.search(r"from (\d+) ratings", body or "")
+            cnt = int(m.group(1)) if m else None
+            prev = by_rum.get(key)
+            if key not in by_rum or (cnt is not None and (prev is None or cnt > prev)):
+                by_rum[key] = cnt
+        return cls([(ref, name, cnt) for (ref, name), cnt in by_rum.items()])
+
+    @classmethod
     def from_db(cls) -> "NameIndex":
         """All rum names from the database. The number of ratings is only in the profile text
         ("... from 505 ratings"), so it is read from there."""

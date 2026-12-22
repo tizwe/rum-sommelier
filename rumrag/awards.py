@@ -46,6 +46,20 @@ class Awards:
         self.awards = awards
 
     @classmethod
+    def from_rows(cls, rows: list[tuple[str, dict, str]]) -> "Awards":
+        """Build from shared profile rows (ref, metadata_, text), matching from_db()."""
+        seen: set[str] = set()
+        found: list[Award] = []
+        for ref, _, body in rows:
+            if not ref or ref in seen or not body or "Awards: RumX Community Award" not in body:
+                continue
+            seen.add(ref)
+            m = re.search(r"Awards: [^\n]*", body)
+            for y, c, p in AWARD.findall(m.group(0) if m else ""):
+                found.append(Award(int(y), c.strip(), MEDALS.get(p) or int(p.split()[-1]), ref))
+        return cls(found)
+
+    @classmethod
     def from_db(cls) -> "Awards":
         from .setup import engine as make_engine
         engine = make_engine()

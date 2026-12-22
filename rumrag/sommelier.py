@@ -18,15 +18,18 @@ import time
 from nltk.stem.snowball import SnowballStemmer
 import re
 from collections.abc import Callable
-from contextvars import ContextVar
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar, copy_context
 from datetime import date
 from dataclasses import dataclass, replace
+import threading
 
 from llama_index.core import PromptTemplate, QueryBundle, Settings
 from sqlalchemy import event
 from llama_index.core.llms import LLM
 from llama_index.core.schema import NodeWithScore, TextNode
 from llama_index.core.vector_stores import FilterOperator, MetadataFilter, MetadataFilters
+from llama_index.core.vector_stores.utils import metadata_dict_to_node
 
 from .awards import PLACES, WINNERS, Awards
 from .names import NameIndex, words
@@ -631,12 +634,14 @@ def _fired(name: str) -> None:
 # Database queries of the answer being worked out in this thread (see _timed). The app shares
 # one Sommelier between all visitors, so a counter on the object would mix their questions.
 QUERIES: ContextVar[list[int] | None] = ContextVar("queries", default=None)
+_QUERY_LOCK = threading.Lock()
 
 
 def _count_query(*_) -> None:
     counter = QUERIES.get()
     if counter is not None:
-        counter[0] += 1
+        with _QUERY_LOCK:
+            counter[0] += 1
 
 
 def _timed(ask):
@@ -840,18 +845,21 @@ def _eq(key, value):
 class Sommelier:
     def __init__(self) -> None:
         self.index = load_index()
-        self.names = NameIndex.from_db()
-        self.awards = Awards.from_db()
+        db = self.index.vector_store._engine
+        profile_rows = self._load_profile_rows(db)
+        self.names = NameIndex.from_rows(profile_rows)
+        self.awards = Awards.from_rows(profile_rows)
         # countries as RumX writes them (for "aus Guyana"), all prices, alcohol contents, and
         # structured profile fields for property-based candidate search (_by_profile)
-        self.countries, self.population, self.profiles, self.note_idf = self._stats()
+        self.countries, self.population, self.profiles, self.note_idf = self._stats(profile_rows)
         # style level of every rum, for "der nächste Schritt" (see levels.py)
-        self.levels, self.expertness = levels.load(engine())
+        self.levels, self.expertness = levels.from_rows(profile_rows)
+        self._levels_cache: dict[str, tuple[str, list[str]]] = {}  # see _count_levels
         self._usual_reviews: list[tuple[str, str, float]] = []  # see _taste_counts
-        self.common = self._common()  # words too common for keyword search (see _keywords)
+        self.common = self._common(db)  # words too common for keyword search (see _keywords)
         self._llm = None  # the configured model, built on first use (see ask)
         self.last_timing: dict[str, tuple[float, int]] = {}  # see _timed
-        event.listen(self.index.vector_store._engine, "before_cursor_execute", _count_query)
+        event.listen(db, "before_cursor_execute", _count_query)
 
     def _search(self, query: QueryBundle, filters: list[MetadataFilter], k: int,
                 mode: str = "default") -> list[NodeWithScore]:
@@ -997,14 +1005,18 @@ class Sommelier:
     def _candidates(self, query: QueryBundle, filters: list[MetadataFilter],
                     k: int) -> tuple[dict[str, float], dict[str, dict]]:
         """Stage 1: up to k candidate rums with a relevance score. Vector search and keyword
-        search are run separately and merged by reciprocal rank fusion (their raw scores are
-        not comparable). A rum counts with its best chunk, so rums with many reviews get no
-        extra push."""
+        search run in parallel and are merged in fixed order (default, then text_search) by
+        reciprocal rank fusion (their raw scores are not comparable). A rum counts with its
+        best chunk, so rums with many reviews get no extra push."""
         scores: dict[str, float] = {}
         meta: dict[str, dict] = {}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = {mode: pool.submit(copy_context().run, self._search, query, filters, k, mode)
+                       for mode in ("default", "text_search")}
+            results = {mode: futures[mode].result() for mode in ("default", "text_search")}
         for mode in ("default", "text_search"):
             ranked: list[str] = []
-            for hit in self._search(query, filters, k, mode):
+            for hit in results[mode]:
                 ref = hit.node.metadata["ref"]
                 if ref not in ranked:
                     ranked.append(ref)
@@ -1214,15 +1226,22 @@ class Sommelier:
         step("context")
         nodes: list[NodeWithScore] = []
         shown = picked + ([step_up] if step_up else [])
+        # The rum named as a comparison is not recommended, but its profile tells the model
+        # what "like A" means (and whether A really is what the user thinks it is).
+        compare = list(dict.fromkeys(refs[0] for refs in
+                                     (self.names.find(name, 1) for name in wishes.reference)
+                                     if refs))[:2]
+        # One fresh SQL query for all Stage-2 profiles (shown + compare), never cached in RAM
+        # so nightly price updates always appear right away.
+        profiles_by_ref = self._fetch_profiles(shown + compare)
         tasted: dict[str, list[str]] = {}  # "8 of 40 reviews mention sweet" for the notes
         counts = self._taste_counts(shown, wishes)
         for ref, found in counts.items():
             tasted[ref] = [
                 c.describe(taste["words"][0]) for taste, c in zip(wishes.tastes, found) if c.n]
-        for ref in picked + ([step_up] if step_up else []):
+        for ref in shown:
             # Stage 2: profile (facts, counted notes) and the best-fitting reviews of this rum
-            profile = self._search(query, [_eq("ref", ref), _eq("part", "profile")], 3)
-            nodes += sorted(profile, key=lambda n: n.node.start_char_idx or 0)  # reading order
+            nodes += profiles_by_ref.get(ref, [])[:3]
             # A general question only needs the rum as an example: its profile is enough,
             # reviews would turn the answer into a discussion of that rum.
             if wishes.intent == "question":
@@ -1247,14 +1266,8 @@ class Sommelier:
             else:
                 nodes += self._search(query, reviews, k)
         nodes += forum_nodes
-        # The rum named as a comparison is not recommended, but its profile tells the model
-        # what "like A" means (and whether A really is what the user thinks it is).
-        compare = list(dict.fromkeys(refs[0] for refs in
-                                     (self.names.find(name, 1) for name in wishes.reference)
-                                     if refs))[:2]
         for ref in compare:
-            profile = self._search(query, [_eq("ref", ref), _eq("part", "profile")], 2)
-            nodes += sorted(profile, key=lambda n: n.node.start_char_idx or 0)
+            nodes += profiles_by_ref.get(ref, [])[:2]
         self.last_context = nodes  # what the LLM got to see, for `ask --show-context`
         if on_names:
             on_names({n.node.metadata["ref"]: (n.node.metadata["name"],
@@ -1384,6 +1397,9 @@ class Sommelier:
         of the experts', and the other way round, with each group's average rating there, as
         a block for the notes; examples: the rum most reviewed by beginners in their top
         pick and by experts in theirs. From the averages stored per rum (ingest.split)."""
+        if by in self._levels_cache:
+            cached_text, cached_refs = self._levels_cache[by]
+            return cached_text, list(cached_refs)
         from sqlalchemy import text
         m = lambda k: f"coalesce((metadata_->>'{k}')::float, 0)"  # noqa: E731
         with self.index.vector_store._engine.connect() as conn:
@@ -1401,6 +1417,7 @@ class Sommelier:
         rows = [row for row in rows if row[0] and row[0] != "Multiple countries"
                 and min(row[1], row[3]) >= LEVEL_MIN]
         if not rows:
+            self._levels_cache[by] = ("", [])
             return "", []
         beginners, experts = sum(row[1] for row in rows), sum(row[3] for row in rows)
         # how much more of the beginners' reviews than of the experts' go to it, in points:
@@ -1419,7 +1436,9 @@ class Sommelier:
                  *map(line, ranked[:4]),
                  "Experts review these more often than beginners:",
                  *map(line, ranked[::-1][:4])]
-        return "\n".join(lines) + "\n\n", [ranked[0][5], ranked[-1][6]]
+        result = ("\n".join(lines) + "\n\n", [ranked[0][5], ranked[-1][6]])
+        self._levels_cache[by] = result
+        return result[0], list(result[1])
 
     def _superlative(self, wishes: Wishes, avoid: set[str],
                      only: set[str] | None = None) -> list[str]:
@@ -1545,28 +1564,63 @@ class Sommelier:
                  else [ref for pair in zip(best, worst) for ref in pair])
         return list(dict.fromkeys(order))[:PLACES]
 
+    def _fetch_profiles(self, refs: list[str]) -> dict[str, list[NodeWithScore]]:
+        """Load fresh profile chunks for all refs in one SQL query, sorted by start_char_idx."""
+        refs = list(dict.fromkeys(refs))
+        if not refs:
+            return {}
+        from sqlalchemy import text
+        with self.index.vector_store._engine.connect() as conn:
+            rows = conn.execute(text(
+                f"SELECT node_id, text, metadata_ FROM data_{config.TABLE} "
+                "WHERE metadata_->>'kind' = 'rum' AND metadata_->>'part' = 'profile' "
+                "AND metadata_->>'ref' = ANY(:refs)"),
+                {"refs": refs}).all()
+        by_ref: dict[str, list[NodeWithScore]] = {ref: [] for ref in refs}
+        for node_id, body, meta in rows:
+            try:
+                node = metadata_dict_to_node(dict(meta))
+                node.set_content(str(body or ""))
+            except Exception:
+                node = TextNode(id_=node_id, text=str(body or ""), metadata=meta or {})
+            ref = node.metadata.get("ref")
+            if ref in by_ref:
+                by_ref[ref].append(NodeWithScore(node=node))
+        for chunk_list in by_ref.values():
+            chunk_list.sort(key=lambda n: n.node.start_char_idx or 0)
+        return by_ref
+
     @staticmethod
-    def _common() -> frozenset[str]:
+    def _load_profile_rows(db) -> list[tuple[str, dict, str]]:
+        """Read all rum profile chunks once at startup for NameIndex, Awards, _stats and levels."""
+        from sqlalchemy import text
+        with db.connect() as conn:
+            return conn.execute(text(
+                f"SELECT metadata_->>'ref', metadata_, text FROM data_{config.TABLE} "
+                "WHERE metadata_->>'kind' = 'rum' AND metadata_->>'part' = 'profile'")).all()
+
+    @staticmethod
+    def _common(db=None) -> frozenset[str]:
         """Word stems (as Postgres stores them) found in more than COMMON of all texts."""
         from sqlalchemy import text
-        db = engine()
+        owned = db is None
+        db = db or engine()
         with db.connect() as conn:
             rows = conn.execute(text(
                 f"SELECT word FROM ts_stat('SELECT text_search_tsv FROM data_{config.TABLE}') "
                 f"WHERE ndoc > :share * (SELECT count(*) FROM data_{config.TABLE})"),
                 {"share": COMMON}).all()
-        db.dispose()
+        if owned:
+            db.dispose()
         return frozenset(word for word, in rows)
 
     @staticmethod
-    def _stats() -> tuple[dict[str, str], Population, dict[str, _Profile], dict[str, float]]:
-        from sqlalchemy import text
-        db = engine()
-        with db.connect() as conn:
-            rows = conn.execute(text(
-                f"SELECT metadata_->>'ref', metadata_, text FROM data_{config.TABLE} "
-                "WHERE metadata_->>'kind' = 'rum' AND metadata_->>'part' = 'profile'")).all()
-        db.dispose()
+    def _stats(rows: list[tuple[str, dict, str]] | None = None
+               ) -> tuple[dict[str, str], Population, dict[str, _Profile], dict[str, float]]:
+        if rows is None:
+            db = engine()
+            rows = Sommelier._load_profile_rows(db)
+            db.dispose()
         # A long profile can span several chunks: merge parsed profile fields per ref
         by_ref: dict[str, tuple[dict, dict[str, str], bool]] = {}
         for ref, meta, body in rows:

@@ -71,6 +71,25 @@ def expertness(m: dict) -> float:
     return max(-1.0, min(1.0, (_num(m.get("experts")) - _num(m.get("beginners"))) / 2))
 
 
+def from_rows(rows: list[tuple[str, dict, str]]) -> tuple[dict[str, int], dict[str, float]]:
+    """Level and expertness of every rum from shared profile rows (ref, metadata_, text),
+    using the longest chunk per rum just like load()."""
+    longest: dict[str, tuple[dict, str]] = {}
+    for ref, meta, body in rows:
+        if not ref or not isinstance(meta, dict):
+            continue
+        text_ = body or ""
+        if ref not in longest or len(text_) > len(longest[ref][1]):
+            longest[ref] = (meta, text_)
+    levels, expert = {}, {}
+    for m, profile in longest.values():
+        lvl, e = level(m, profile[:1500]), expertness(m)
+        if lvl == 3 and m.get("sugar") != "unsweetened" and e <= -SWEET_GAP / 2:
+            lvl = 2  # sugar not stated, but beginners like it clearly more: sweet
+        levels[m["ref"]], expert[m["ref"]] = lvl, e
+    return levels, expert
+
+
 def load(engine) -> tuple[dict[str, int], dict[str, float]]:
     """Level and expertness of every rum, from the database (read once at start)."""
     sql = text(f"""
