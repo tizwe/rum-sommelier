@@ -1,4 +1,4 @@
-"""CLI: python -m rumrag {scrape,scrape-forum,ingest,backfill,drop-summaries,update,ask,probe,variety,feedback}"""
+"""CLI: python -m rumrag {scrape,scrape-forum,ingest,backfill,update,ask,probe,variety,feedback}"""
 import argparse
 
 
@@ -15,10 +15,6 @@ def main() -> None:
     sub.add_parser("ingest", help="chunk, embed and store in Postgres")
     sub.add_parser("backfill", help="add age, ratings, base material and alcohol content to an "
                                     "older database (no re-ingest)")
-    d = sub.add_parser("drop-summaries", help="one-off: take RumX's AI-written summaries out "
-                                              "of the profiles of an existing database")
-    d.add_argument("--neon", action="store_true",
-                   help="the hosted database (NEON_URL in .env) instead of the local one")
     u = sub.add_parser("update", help="bring the database up to date with RumX: prices, "
                                       "reviews, new rums, forum threads (no re-ingest)")
     u.add_argument("--hours", type=float, default=5.0,
@@ -79,9 +75,6 @@ def main() -> None:
     elif args.cmd == "backfill":
         from .ingest import backfill
         backfill()
-    elif args.cmd == "drop-summaries":
-        from .drop_summaries import drop_summaries
-        drop_summaries(args.neon)
     elif args.cmd == "update":
         from .update import update
         update(args.hours, args.delay, args.limit, forum=not args.no_forum)

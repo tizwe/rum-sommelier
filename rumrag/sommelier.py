@@ -1205,22 +1205,32 @@ class Sommelier:
             hits = self._search(query, forum, forum_k, "hybrid")
             by_query = set()
         hits = list({n.node.node_id: n for n in hits}.values())  # found by both searches
-        # One chunk is a fragment of a long discussion (post 7 of 14): the two best threads
-        # get up to three of their best chunks, in reading order, so their advice is whole.
+        # One chunk is a fragment of a long discussion (post 7 of 14): expand the two best
+        # threads to up to three chunks only when the thread clearly fits (found by both
+        # searches, forum explicitly asked, or general knowledge question). Otherwise keep
+        # the chunks already returned in hits to save DB queries and input tokens.
         top = list(dict.fromkeys(n.node.metadata["ref"] for n in hits))[:2]
+        expand = [ref for ref in top
+                  if ref in by_query or wishes.forum or wishes.intent == "question"]
+        expanded = dict(zip(expand, self._parallel(
+            [(self._search, query, [_eq("ref", ref)], 3) for ref in expand])))
         forum_nodes: list[NodeWithScore] = []
-        expanded = self._parallel([(self._search, query, [_eq("ref", ref)], 3) for ref in top])
-        for ref, more in zip(top, expanded):
-            ids = {n.node.node_id for n in more}
-            more = more + [n for n in hits if n.node.metadata["ref"] == ref and n.node.node_id not in ids]
-            forum_nodes += sorted(more, key=_post_number)
-            # A thread that both searches found (the English query and the question in
-            # its own words), or one asked for: the rums its members recommend in the
-            # posts shown compete in the ranking. Else the answer can only pass on the
-            # thread's mood ("go for less sweet") with rums the search found instead.
-            if wishes.intent == "recommend" and (ref in by_query or wishes.forum):
-                for rum in _recommended_in(more):
-                    advised.setdefault(rum, ref)
+        for ref in top:
+            if ref in expanded:
+                more = expanded[ref]
+                ids = {n.node.node_id for n in more}
+                more = more + [n for n in hits if n.node.metadata["ref"] == ref and n.node.node_id not in ids]
+                forum_nodes += sorted(more, key=_post_number)
+                # A thread that both searches found (the English query and the question in
+                # its own words), or one asked for: the rums its members recommend in the
+                # posts shown compete in the ranking. Else the answer can only pass on the
+                # thread's mood ("go for less sweet") with rums the search found instead.
+                if wishes.intent == "recommend" and (ref in by_query or wishes.forum):
+                    for rum in _recommended_in(more):
+                        advised.setdefault(rum, ref)
+            else:
+                forum_nodes += sorted(
+                    (n for n in hits if n.node.metadata["ref"] == ref), key=_post_number)
         forum_nodes += [n for n in hits if n.node.metadata["ref"] not in top]
         if referred and wishes.intent != "recommend":
             picked, step_up, similar = referred, None, {}
