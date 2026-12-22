@@ -837,6 +837,24 @@ def _passes(meta: dict, filters: list[MetadataFilter]) -> bool:
     return True
 
 
+def _fuse(default_hits: list[NodeWithScore], fts_hits: list[NodeWithScore]
+          ) -> tuple[dict[str, float], dict[str, dict]]:
+    """Merge vector and keyword hits in fixed order (default, then text_search) by reciprocal
+    rank fusion. A rum counts with its best chunk, so rums with many reviews get no extra push."""
+    scores: dict[str, float] = {}
+    meta: dict[str, dict] = {}
+    for hits in (default_hits, fts_hits):
+        ranked: list[str] = []
+        for hit in hits:
+            ref = hit.node.metadata["ref"]
+            if ref not in ranked:
+                ranked.append(ref)
+                meta[ref] = hit.node.metadata
+        for rank_, ref in enumerate(ranked):
+            scores[ref] = scores.get(ref, 0.0) + 1 / (60 + rank_)
+    return scores, meta
+
+
 def _eq(key, value):
     return MetadataFilter(key=key, value=value, operator=FilterOperator.EQ)
 
@@ -857,6 +875,8 @@ class Sommelier:
         self._levels_cache: dict[str, tuple[str, list[str]]] = {}  # see _count_levels
         self._usual_reviews: list[tuple[str, str, float]] = []  # see _taste_counts
         self.common = self._common(db)  # words too common for keyword search (see _keywords)
+        # One shared pool for all leaf DB searches (never nested, avoids deadlocks)
+        self._pool = ThreadPoolExecutor(max_workers=5)
         self._llm = None  # the configured model, built on first use (see ask)
         self.last_timing: dict[str, tuple[float, int]] = {}  # see _timed
         event.listen(db, "before_cursor_execute", _count_query)
@@ -1002,28 +1022,25 @@ class Sommelier:
                 wishes.max_price, wishes.anchored = round(max(prices) * ANCHOR, 2), True
         return wishes
 
+    def _parallel(self, calls: list[tuple]) -> list:
+        """Run independent leaf calls (fn, *args) on self._pool, each with its own
+        copy_context() so query counting stays exact, returning results in input order.
+        Leaf calls must never submit back into self._pool."""
+        if len(calls) <= 1:
+            return [fn(*args) for fn, *args in calls]
+        futures = [self._pool.submit(copy_context().run, fn, *args) for fn, *args in calls]
+        return [f.result() for f in futures]
+
     def _candidates(self, query: QueryBundle, filters: list[MetadataFilter],
                     k: int) -> tuple[dict[str, float], dict[str, dict]]:
         """Stage 1: up to k candidate rums with a relevance score. Vector search and keyword
         search run in parallel and are merged in fixed order (default, then text_search) by
-        reciprocal rank fusion (their raw scores are not comparable). A rum counts with its
-        best chunk, so rums with many reviews get no extra push."""
-        scores: dict[str, float] = {}
-        meta: dict[str, dict] = {}
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = {mode: pool.submit(copy_context().run, self._search, query, filters, k, mode)
-                       for mode in ("default", "text_search")}
-            results = {mode: futures[mode].result() for mode in ("default", "text_search")}
-        for mode in ("default", "text_search"):
-            ranked: list[str] = []
-            for hit in results[mode]:
-                ref = hit.node.metadata["ref"]
-                if ref not in ranked:
-                    ranked.append(ref)
-                    meta[ref] = hit.node.metadata
-            for rank_, ref in enumerate(ranked):
-                scores[ref] = scores.get(ref, 0.0) + 1 / (60 + rank_)
-        return scores, meta
+        reciprocal rank fusion (their raw scores are not comparable)."""
+        default_hits, fts_hits = self._parallel([
+            (self._search, query, filters, k, "default"),
+            (self._search, query, filters, k, "text_search"),
+        ])
+        return _fuse(default_hits, fts_hits)
 
     @_timed
     def ask(self, question: str, history: list[tuple[str, str]] | None = None,
@@ -1173,26 +1190,29 @@ class Sommelier:
             forum_k = max(forum_k, 3)
         forum = [_eq("kind", "forum")]
         advised: dict[str, str] = {}  # rum -> forum thread that recommends it
-        hits = self._search(query, forum, forum_k, "hybrid")
-        by_query = {n.node.metadata["ref"] for n in hits}
         # Many threads are German and the search query is English: the question itself
-        # finds them better.
+        # finds them better. Compute the embedding first, then run both forum searches in parallel.
         if question.strip() != wishes.query.strip():
             own = QueryBundle(question, embedding=Settings.embed_model.get_query_embedding(question))
-            by_question = self._search(own, forum, 1)
-            hits += by_question
-            by_query &= {n.node.metadata["ref"] for n in by_question}
+            hits, by_question = self._parallel([
+                (self._search, query, forum, forum_k, "hybrid"),
+                (self._search, own, forum, 1),
+            ])
+            by_query = {n.node.metadata["ref"] for n in hits} & {
+                n.node.metadata["ref"] for n in by_question}
+            hits = hits + by_question
         else:
+            hits = self._search(query, forum, forum_k, "hybrid")
             by_query = set()
         hits = list({n.node.node_id: n for n in hits}.values())  # found by both searches
         # One chunk is a fragment of a long discussion (post 7 of 14): the two best threads
         # get up to three of their best chunks, in reading order, so their advice is whole.
         top = list(dict.fromkeys(n.node.metadata["ref"] for n in hits))[:2]
         forum_nodes: list[NodeWithScore] = []
-        for ref in top:
-            more = self._search(query, [_eq("ref", ref)], 3)
+        expanded = self._parallel([(self._search, query, [_eq("ref", ref)], 3) for ref in top])
+        for ref, more in zip(top, expanded):
             ids = {n.node.node_id for n in more}
-            more += [n for n in hits if n.node.metadata["ref"] == ref and n.node.node_id not in ids]
+            more = more + [n for n in hits if n.node.metadata["ref"] == ref and n.node.node_id not in ids]
             forum_nodes += sorted(more, key=_post_number)
             # A thread that both searches found (the English query and the question in
             # its own words), or one asked for: the rums its members recommend in the
@@ -1232,27 +1252,46 @@ class Sommelier:
                                      (self.names.find(name, 1) for name in wishes.reference)
                                      if refs))[:2]
         # One fresh SQL query for all Stage-2 profiles (shown + compare), never cached in RAM
-        # so nightly price updates always appear right away.
-        profiles_by_ref = self._fetch_profiles(shown + compare)
+        # so nightly price updates always appear right away; runs in parallel with _taste_counts.
+        if wishes.tastes and shown:
+            profiles_by_ref, counts = self._parallel([
+                (self._fetch_profiles, shown + compare),
+                (self._taste_counts, shown, wishes),
+            ])
+        else:
+            profiles_by_ref = self._fetch_profiles(shown + compare)
+            counts = {}
         tasted: dict[str, list[str]] = {}  # "8 of 40 reviews mention sweet" for the notes
-        counts = self._taste_counts(shown, wishes)
         for ref, found in counts.items():
             tasted[ref] = [
                 c.describe(taste["words"][0]) for taste, c in zip(wishes.tastes, found) if c.n]
-        for ref in shown:
+        # Fetch reviews for all shown rums in parallel, then assemble nodes in fixed shown order.
+        experts_gap = bool(wishes.superlative and wishes.superlative["by"] == "experts")
+        review_calls: list[tuple] = []
+        if wishes.intent != "question":
+            for ref in shown:
+                # the optional tip needs less; so do long lists, or the notes would double in size
+                k = 1 if ref == step_up or len(picked) > 4 else reviews_per_rum
+                reviews = [_eq("ref", ref), _eq("part", "reviews")]
+                if experts_gap:
+                    review_calls.append((self._search, query, reviews, 10))
+                elif mixed and k > 2:
+                    review_calls.append((self._mixed_reviews, query, reviews, k, wishes,
+                                         counts.get(ref, [])))
+                else:
+                    review_calls.append((self._search, query, reviews, k))
+        review_results = self._parallel(review_calls) if review_calls else []
+        for idx, ref in enumerate(shown):
             # Stage 2: profile (facts, counted notes) and the best-fitting reviews of this rum
             nodes += profiles_by_ref.get(ref, [])[:3]
             # A general question only needs the rum as an example: its profile is enough,
             # reviews would turn the answer into a discussion of that rum.
             if wishes.intent == "question":
                 continue
-            # the optional tip needs less; so do long lists, or the notes would double in size
-            k = 1 if ref == step_up or len(picked) > 4 else reviews_per_rum
-            reviews = [_eq("ref", ref), _eq("part", "reviews")]
-            if wishes.superlative and wishes.superlative["by"] == "experts":
+            found = review_results[idx]
+            if experts_gap:
                 # The answer is about the gap, so it needs a review from each side; the two
                 # that fit the query best can both come from the middle.
-                found = self._search(query, reviews, 10)
                 levels = [{_level(int(n)) for n in _RATED.findall(f.node.get_content())}
                           for f in found]
                 sides = {}
@@ -1261,10 +1300,8 @@ class Sommelier:
                     if best:
                         sides[best.node.node_id] = best
                 nodes += sides.values()
-            elif mixed and k > 2:
-                nodes += self._mixed_reviews(query, reviews, k, wishes, counts.get(ref, []))
             else:
-                nodes += self._search(query, reviews, k)
+                nodes += found
         nodes += forum_nodes
         for ref in compare:
             nodes += profiles_by_ref.get(ref, [])[:2]
@@ -1872,22 +1909,10 @@ class Sommelier:
             rum_filters = rum_filters + [MetadataFilter(key="ref", value=sorted(places),
                                                         operator=FilterOperator.IN)]
         bare = not set(re.findall(r"[a-z]+", query.query_str.lower())) - _BARE
-        if (bare and wishes.intent == "recommend" and not places and use is None
-                and self.population.most_rated):
-            # "Rum?", "Ein guter Rum": nothing to search for, and the best matches of "rum"
-            # are chance. The rums most members rated are the safer start, all equally
-            # relevant, so the ranking decides by rating and price (and any wish); the
-            # answer then asks what they like.
-            top = [ref for ref in self.population.most_rated if ref not in avoid][:candidates]
-            relevance, meta = {}, {}
-            for hit in self._search(query, rum_filters + [
-                    MetadataFilter(key="ref", value=top, operator=FilterOperator.IN),
-                    _eq("part", "profile")], 3 * len(top), "default"):
-                relevance[hit.node.metadata["ref"]] = 1.0
-                meta.setdefault(hit.node.metadata["ref"], hit.node.metadata)
-        else:
+        use_bare = (bare and wishes.intent == "recommend" and not places and use is None
+                    and bool(self.population.most_rated))
+        if wishes.intent == "about":  # asking about rums: only the general search, then return
             relevance, meta = self._candidates(query, rum_filters, k)
-        if wishes.intent == "about":  # asking about rums: just the best matches
             return sorted(relevance, key=relevance.get, reverse=True)[:n_rums], None, {}
         # The best matches overall may all be too expensive or too weak: also look among the
         # rums that meet the budget (up to the "a bit more" range) and the minimum alcohol
@@ -1948,26 +1973,99 @@ class Sommelier:
                                     if low else
                                     [MetadataFilter(key="abv", value=0, operator=FilterOperator.GT),
                                      MetadataFilter(key="abv", value=high, operator=FilterOperator.LTE)]))
-        for filters in searches:
-            more, more_meta = self._candidates(query, rum_filters + filters, k)
-            for ref, score in more.items():
-                relevance[ref] = max(relevance.get(ref, 0.0), score)
-            meta.update(more_meta)
         # "Nächster Schritt": the rums one style level up (see levels.py) are rarely among
         # the best matches of "next step after Plantation XO", which finds more of the same.
         # So they are searched as well, within the price limit, and count as a wish below.
         base = max((self.levels.get(ref, 0) for ref in like), default=0)
         target = base + 1 if wishes.upgrade and 0 < base < TOP_LEVEL else 0
+        upgrade_pool: list[str] = []
         if target:
             limit = wishes.max_price * STEP_UP if wishes.max_price else None
-            pool = [ref for ref, lvl in self.levels.items() if lvl == target and ref not in avoid
-                    and 0 < self.population.price_of.get(ref, 0) <= (limit or float("inf"))]
-            if pool:
-                more, more_meta = self._candidates(query, rum_filters + [MetadataFilter(
-                    key="ref", value=pool, operator=FilterOperator.IN)], k)
+            upgrade_pool = [ref for ref, lvl in self.levels.items()
+                            if lvl == target and ref not in avoid
+                            and 0 < self.population.price_of.get(ref, 0) <= (limit or float("inf"))]
+        # "So etwas wie Don Papa", "Alternativen?": compute anchor character + embedding BEFORE
+        # submitting leaf searches to the pool (embeddings never run in the pool; skipped for
+        # "question", which returns before use/like).
+        anchors: dict[str, tuple[dict[str, str], dict]] = {}
+        like_bundles: list[tuple[str, QueryBundle]] = []
+        if wishes.intent != "question":
+            for anchor in like:
+                own, anchor_meta, bundle = self._character(anchor, query, wishes.less())
+                if bundle:
+                    anchors[anchor] = own, anchor_meta
+                    like_bundles.append((anchor, bundle))
+        # Flatten all independent leaf self._search calls into one self._parallel() batch
+        # (never submitting _candidates() into self._pool), then merge in exact original order.
+        calls: list[tuple] = []
+        tags: list[str] = []
+
+        def add_pair(tag: str, q_bundle: QueryBundle, flt: list[MetadataFilter]) -> None:
+            calls.append((self._search, q_bundle, flt, k, "default"))
+            calls.append((self._search, q_bundle, flt, k, "text_search"))
+            tags.append(tag)
+
+        if use_bare:
+            # "Rum?", "Ein guter Rum": nothing to search for, and the best matches of "rum"
+            # are chance. The rums most members rated are the safer start, all equally
+            # relevant, so the ranking decides by rating and price (and any wish).
+            top = [ref for ref in self.population.most_rated if ref not in avoid][:candidates]
+            calls.append((self._search, query, rum_filters + [
+                MetadataFilter(key="ref", value=top, operator=FilterOperator.IN),
+                _eq("part", "profile")], 3 * len(top), "default"))
+            tags.append("bare")
+        else:
+            add_pair("base", query, rum_filters)
+        for flt in searches:
+            add_pair("rel", query, rum_filters + flt)
+        if upgrade_pool:
+            add_pair("rel", query, rum_filters + [
+                MetadataFilter(key="ref", value=upgrade_pool, operator=FilterOperator.IN)])
+        if wishes.intent != "question":
+            if use:
+                for flt in [rum_filters] + ([rum_filters + extra] if extra else []):
+                    add_pair("use", use, flt)
+            for _, bundle in like_bundles:
+                for flt in [rum_filters] + ([rum_filters + extra] if extra else []):
+                    calls.append((self._search, bundle, flt + [_eq("part", "profile")], 40))
+                    tags.append("like")
+        results = self._parallel(calls)
+        relevance: dict[str, float] = {}
+        meta: dict[str, dict] = {}
+        use_score: dict[str, float] = {}
+        like_score: dict[str, float] = {}
+        like_fields: dict[str, dict[str, str]] = {}
+        pos = 0
+        for tag in tags:
+            if tag == "bare":
+                for hit in results[pos]:
+                    relevance[hit.node.metadata["ref"]] = 1.0
+                    meta.setdefault(hit.node.metadata["ref"], hit.node.metadata)
+                pos += 1
+            elif tag == "base":
+                relevance, meta = _fuse(results[pos], results[pos + 1])
+                pos += 2
+            elif tag == "rel":
+                more, more_meta = _fuse(results[pos], results[pos + 1])
                 for ref, score in more.items():
                     relevance[ref] = max(relevance.get(ref, 0.0), score)
                 meta.update(more_meta)
+                pos += 2
+            elif tag == "use":
+                found, found_meta = _fuse(results[pos], results[pos + 1])
+                for ref, score in found.items():
+                    use_score[ref] = max(use_score.get(ref, 0.0), score)
+                meta.update(found_meta)
+                pos += 2
+            elif tag == "like":
+                for hit in results[pos]:
+                    ref = hit.node.metadata["ref"]
+                    like_score[ref] = max(like_score.get(ref, 0.0), hit.score or 0.0)
+                    meta.setdefault(ref, hit.node.metadata)
+                    like_fields.setdefault(ref, {}).update(
+                        {k_: v for k_, v in _fields(hit.node.get_content()).items()
+                         if k_ not in like_fields.get(ref, {})})
+                pos += 1
         if wishes.intent == "question":
             # Examples for a general question. The best text matches alone are chance ("how
             # strong may rum be?" -> an obscure single cask): an example only helps if the
@@ -1975,37 +2073,6 @@ class Sommelier:
             # ("most alcohol" -> strong ones).
             return rank(relevance, meta, replace(wishes, popular=True), 2,
                         self.population)[0], None, {}
-        # The use they named ("baking rum balls") is searched on its own and counts like a
-        # wish. The query also holds the styles an expert would pick for it, and those words
-        # drown the use: with "rum balls baking dark molasses Jamaican aged" Stroh 80, whose
-        # profile says "baking rum for punch, grog and rum balls", is not among the first 30
-        # keyword hits; with "baking rum balls" it is first. As one more vote in the same
-        # fusion it would still lose to rums found by both searches.
-        use_score: dict[str, float] = {}
-        if use:
-            for filters in [rum_filters] + ([rum_filters + extra] if extra else []):
-                found, found_meta = self._candidates(use, filters, k)
-                for ref, score in found.items():
-                    use_score[ref] = max(use_score.get(ref, 0.0), score)
-                meta.update(found_meta)
-        # "So etwas wie Don Papa", "Alternativen?": the question names the rum, but its
-        # character is in its profile. That is searched like the use and counts like a wish.
-        like_score: dict[str, float] = {}
-        like_fields: dict[str, dict[str, str]] = {}
-        anchors: dict[str, tuple[dict[str, str], dict]] = {}
-        for anchor in like:
-            own, anchor_meta, bundle = self._character(anchor, query, wishes.less())
-            if not bundle:
-                continue
-            anchors[anchor] = own, anchor_meta
-            for filters in [rum_filters] + ([rum_filters + extra] if extra else []):
-                for hit in self._search(bundle, filters + [_eq("part", "profile")], 40):
-                    ref = hit.node.metadata["ref"]
-                    like_score[ref] = max(like_score.get(ref, 0.0), hit.score or 0.0)
-                    meta.setdefault(ref, hit.node.metadata)
-                    like_fields.setdefault(ref, {}).update(
-                        {k: v for k, v in _fields(hit.node.get_content()).items()
-                         if k not in like_fields.get(ref, {})})
         # Second candidate path: find and score rums by structured RumX profile properties
         # (notes, ABV, aging, material, distillation, occasion, rum classification) so a rum
         # that fits a use, pairing or gift enters even when reviews never mention the use word.
